@@ -1,43 +1,106 @@
-import React, { useEffect } from 'react'
-import { useAppStore } from '../store/useAppStore'
+import React, { useRef } from 'react'
+import { DockSide } from '@shared/types'
 
-export const EdgeHandleView: React.FC = () => {
-  const snapshot = useAppStore((s) => s.snapshot)
-  const init = useAppStore((s) => s.init)
-  const setMode = useAppStore((s) => s.setMode)
+interface EdgeHandleViewProps {
+  dockSide: DockSide
+  cooldownUntil: number
+  onDragActiveChange: (dragging: boolean) => void
+}
 
-  useEffect(() => {
-    void init()
-  }, [])
+export const EdgeHandleView: React.FC<EdgeHandleViewProps> = ({
+  dockSide,
+  cooldownUntil,
+  onDragActiveChange
+}) => {
+  const hoverTimerRef = useRef<NodeJS.Timeout | null>(null)
+  const dragOriginRef = useRef<{ startX: number; startY: number } | null>(null)
 
-  const dock = snapshot?.settings.dockSide || 'right'
+  const clearHoverTimer = (): void => {
+    if (hoverTimerRef.current) {
+      clearTimeout(hoverTimerRef.current)
+      hoverTimerRef.current = null
+    }
+  }
 
-  const alignClass =
-    dock === 'left'
-      ? 'items-center justify-start'
-      : dock === 'top'
-        ? 'items-start justify-center'
-        : 'items-center justify-end'
+  const scheduleHoverOpen = (): void => {
+    if (dragOriginRef.current) return
+    if (Date.now() < cooldownUntil) return
+    if (hoverTimerRef.current) return
 
-  const pillShapeClass =
-    dock === 'left'
-      ? 'w-[6px] h-24 rounded-r-full'
-      : dock === 'top'
-        ? 'h-[6px] w-24 rounded-b-full'
-        : 'w-[6px] h-24 rounded-l-full'
+    hoverTimerRef.current = setTimeout(() => {
+      hoverTimerRef.current = null
+      if (!dragOriginRef.current && Date.now() >= cooldownUntil) {
+        void window.minote.setEdgePeek(true)
+      }
+    }, 180)
+  }
+
+  const handlePointerLeave = (): void => {
+    clearHoverTimer()
+  }
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>): void => {
+    if (e.button !== 0) return
+    clearHoverTimer()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    dragOriginRef.current = { startX: e.screenX, startY: e.screenY }
+    onDragActiveChange(true)
+    void window.minote.edgeDragStart()
+  }
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>): void => {
+    if (dragOriginRef.current) {
+      const dx = e.screenX - dragOriginRef.current.startX
+      const dy = e.screenY - dragOriginRef.current.startY
+      window.minote.edgeDragMove(dx, dy)
+      return
+    }
+    scheduleHoverOpen()
+  }
+
+  const finishPointerDrag = (e: React.PointerEvent<HTMLDivElement>): void => {
+    if (!dragOriginRef.current) return
+    const dx = e.screenX - dragOriginRef.current.startX
+    const dy = e.screenY - dragOriginRef.current.startY
+    dragOriginRef.current = null
+    onDragActiveChange(false)
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    }
+    void window.minote.edgeDragEnd(dx, dy)
+  }
+
+  const stripPositionClass =
+    dockSide === 'left'
+      ? 'right-0 top-0 bottom-0 w-[12px] flex-col'
+      : dockSide === 'top'
+        ? 'left-0 right-0 bottom-0 h-[12px] flex-row'
+        : 'left-0 top-0 bottom-0 w-[12px] flex-col'
+
+  const pillClass =
+    dockSide === 'left'
+      ? 'w-[5px] h-24 rounded-l-full'
+      : dockSide === 'top'
+        ? 'h-[5px] w-24 rounded-t-full'
+        : 'w-[5px] h-24 rounded-r-full'
 
   return (
     <div
-      onDoubleClick={() => void setMode('widget', 'none')}
-      title="悬停自动展开 · 按住可上下拖动或拖出边缘"
-      className={`drag-region w-full h-full flex ${alignClass} bg-transparent`}
+      onPointerEnter={scheduleHoverOpen}
+      onPointerLeave={handlePointerLeave}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={finishPointerDrag}
+      onPointerCancel={finishPointerDrag}
+      title="悬停自动滑出 · 按住可沿边缘拖动或拖出屏幕"
+      className={`no-drag absolute z-50 flex items-center justify-center cursor-grab active:cursor-grabbing ${stripPositionClass}`}
     >
       <div
-        className={`bg-mi-orange/90 shadow-[0_0_8px_rgba(255,105,0,0.4)] flex items-center justify-center ${pillShapeClass}`}
+        className={`bg-mi-orange shadow-[0_0_8px_rgba(255,105,0,0.5)] flex items-center justify-center ${pillClass}`}
       >
         <span
-          className={`rounded-full bg-white/85 ${
-            dock === 'top' ? 'w-8 h-[2px]' : 'w-[2px] h-8'
+          className={`rounded-full bg-white/90 ${
+            dockSide === 'top' ? 'w-8 h-[2px]' : 'w-[2px] h-8'
           }`}
         />
       </div>

@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useRef } from 'react'
 import {
   Droplets,
   Minus,
@@ -15,7 +15,11 @@ import {
 import { useAppStore } from '../store/useAppStore'
 import { ThemePreference } from '@shared/types'
 
-export const TitleBar: React.FC = () => {
+interface TitleBarProps {
+  onEdgeHeaderDragChange?: (dragging: boolean) => void
+}
+
+export const TitleBar: React.FC<TitleBarProps> = ({ onEdgeHeaderDragChange }) => {
   const snapshot = useAppStore((s) => s.snapshot)
   const showOpacityPopover = useAppStore((s) => s.showOpacityPopover)
   const setShowOpacityPopover = useAppStore((s) => s.setShowOpacityPopover)
@@ -26,8 +30,11 @@ export const TitleBar: React.FC = () => {
   const syncNow = useAppStore((s) => s.syncNow)
   const openLogin = useAppStore((s) => s.openLogin)
 
+  const headerDragOrigin = useRef<{ startX: number; startY: number } | null>(null)
+
   if (!snapshot) return null
   const { settings, sync, auth, resolvedDark } = snapshot
+  const isEdgeMode = settings.mode === 'edge'
 
   const syncDotClass =
     sync.status === 'syncing'
@@ -63,9 +70,45 @@ export const TitleBar: React.FC = () => {
     }
   }
 
+  // 贴边展开态下使用 PointerCapture 驱动顶栏拖拽，避免 -webkit-app-region: drag 触发非客户区假性 pointerleave
+  const handleHeaderPointerDown = (e: React.PointerEvent<HTMLDivElement>): void => {
+    if (!isEdgeMode || e.button !== 0) return
+    if ((e.target as HTMLElement).closest('button, input, label, select')) return
+    e.currentTarget.setPointerCapture(e.pointerId)
+    headerDragOrigin.current = { startX: e.screenX, startY: e.screenY }
+    onEdgeHeaderDragChange?.(true)
+    void window.minote.edgeDragStart()
+  }
+
+  const handleHeaderPointerMove = (e: React.PointerEvent<HTMLDivElement>): void => {
+    if (!headerDragOrigin.current) return
+    window.minote.edgeDragMove(
+      e.screenX - headerDragOrigin.current.startX,
+      e.screenY - headerDragOrigin.current.startY
+    )
+  }
+
+  const handleHeaderPointerUp = (e: React.PointerEvent<HTMLDivElement>): void => {
+    if (!headerDragOrigin.current) return
+    const dx = e.screenX - headerDragOrigin.current.startX
+    const dy = e.screenY - headerDragOrigin.current.startY
+    headerDragOrigin.current = null
+    onEdgeHeaderDragChange?.(false)
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    }
+    void window.minote.edgeDragEnd(dx, dy)
+  }
+
   return (
     <div
-      className="drag-region relative flex items-center justify-between px-3.5 pt-3 pb-2 shrink-0"
+      onPointerDown={handleHeaderPointerDown}
+      onPointerMove={handleHeaderPointerMove}
+      onPointerUp={handleHeaderPointerUp}
+      onPointerCancel={handleHeaderPointerUp}
+      className={`${
+        isEdgeMode ? 'no-drag cursor-grab active:cursor-grabbing' : 'drag-region'
+      } relative flex items-center justify-between px-3.5 pt-3 pb-2 shrink-0`}
       onDoubleClick={() => void setMode('mini', 'none')}
     >
       <div className="flex items-center gap-2 min-w-0">
@@ -123,7 +166,7 @@ export const TitleBar: React.FC = () => {
           <Minus className="w-3.5 h-3.5" />
         </button>
 
-        {settings.mode === 'edge' ? (
+        {isEdgeMode ? (
           <button
             onClick={() => void setMode('widget', 'none')}
             title="取消贴边隐藏，恢复自由悬浮"
@@ -134,7 +177,7 @@ export const TitleBar: React.FC = () => {
         ) : (
           <button
             onClick={() => void setMode('edge', 'right')}
-            title="吸附至屏幕右侧自动隐藏"
+            title="吸附至屏幕外边缘自动隐藏"
             className={`p-1.5 rounded-lg opacity-55 hover:opacity-100 transition cursor-pointer ${btnHover}`}
           >
             <PanelRightClose className="w-3.5 h-3.5" />
@@ -150,7 +193,6 @@ export const TitleBar: React.FC = () => {
         </button>
       </div>
 
-      {/* 原生亚克力透光度与色彩悬浮面板 */}
       {showOpacityPopover && (
         <div
           className={`no-drag animate-slide-up absolute right-3 top-11 z-40 w-64 rounded-2xl p-3.5 shadow-xl border backdrop-blur-2xl space-y-3 ${
@@ -196,7 +238,7 @@ export const TitleBar: React.FC = () => {
                   { key: 'system', label: '跟随', icon: Monitor },
                   { key: 'light', label: '浅色', icon: Sun },
                   { key: 'dark', label: '深色', icon: Moon }
-                ] as Array<{ key: ThemePreference; label: string; icon: any }>
+                ] as Array<{ key: ThemePreference; label: string; icon: React.ComponentType<{ className?: string }> }>
               ).map(({ key, label, icon: Icon }) => (
                 <button
                   key={key}

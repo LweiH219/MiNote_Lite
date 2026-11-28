@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import {
   AppSnapshot,
   DockSide,
+  EdgeTuckPayload,
   MiNoteBridgeAPI,
   SaveNotePayload,
   WidgetSettings,
@@ -18,6 +19,16 @@ const api: MiNoteBridgeAPI & { onQuickFocus: (cb: () => void) => () => void } = 
     ipcRenderer.on('state:changed', handler)
     return () => {
       ipcRenderer.removeListener('state:changed', handler)
+    }
+  },
+
+  onEdgeTuckChanged: (callback: (payload: EdgeTuckPayload) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: EdgeTuckPayload): void => {
+      callback(payload)
+    }
+    ipcRenderer.on('edge:tuck-changed', handler)
+    return () => {
+      ipcRenderer.removeListener('edge:tuck-changed', handler)
     }
   },
 
@@ -46,8 +57,10 @@ const api: MiNoteBridgeAPI & { onQuickFocus: (cb: () => void) => () => void } = 
     ipcRenderer.invoke('settings:update', partial),
   setMode: (mode: WindowMode, dockSide?: DockSide) =>
     ipcRenderer.invoke('window:set-mode', mode, dockSide),
-  setInteractionLock: (locked: boolean) =>
-    ipcRenderer.invoke('window:set-interaction-lock', locked),
+  setEdgePeek: (open: boolean) => ipcRenderer.invoke('window:set-edge-peek', open),
+  edgeDragStart: () => ipcRenderer.invoke('edge:drag-start'),
+  edgeDragMove: (dx: number, dy: number) => ipcRenderer.send('edge:drag-move', dx, dy),
+  edgeDragEnd: (dx: number, dy: number) => ipcRenderer.invoke('edge:drag-end', dx, dy),
   hideMainWindow: () => ipcRenderer.invoke('window:hide-main'),
   hideQuickCapture: () => ipcRenderer.invoke('window:hide-quick')
 }

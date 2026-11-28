@@ -1,8 +1,8 @@
-import { app, BrowserWindow, screen, shell } from 'electron'
+import { app, BrowserWindow, Display, screen, shell } from 'electron'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { release } from 'os'
 import { dirname, join } from 'path'
-import { DockSide, WindowMode } from '@shared/types'
+import { DockSide, EdgeTuckPayload, WindowMode } from '@shared/types'
 import { SyncEngine } from './micloud/syncEngine'
 
 interface SavedBounds {
@@ -10,6 +10,15 @@ interface SavedBounds {
   y?: number
   width: number
   height: number
+  dockDisplayId?: number
+}
+
+interface DragOriginState {
+  startWinBounds: Electron.Rectangle
+  wasTucked: boolean
+  dockSide: DockSide
+  display: Display
+  detachedLive: boolean
 }
 
 const DEFAULT_WIDGET_WIDTH = 352
@@ -18,16 +27,9 @@ const MIN_WIDGET_WIDTH = 320
 const MIN_WIDGET_HEIGHT = 390
 const MINI_WIDTH = 304
 const MINI_HEIGHT = 56
-const EDGE_BAR_THICKNESS = 16
-const EDGE_BAR_LENGTH = 116
-
-const WM_ENTERSIZEMOVE = 0x0231
+const PEEK_STRIP_PX = 12
+const GLIDE_DURATION_MS = 150
 const WM_EXITSIZEMOVE = 0x0232
-
-const POLL_INTERVAL_MS = 60
-const HOVER_OPEN_TICKS = 3 // 180ms 悬停驻留后展开，过滤边缘误触
-const HOVER_CLOSE_TICKS = 7 // 420ms 移出宽限后收起
-const MIN_OPEN_HOLD_MS = 500 // 展开后至少稳定保持 500ms，杜绝临界区闪烁
 
 export function isWin11AcrylicSupported(): boolean {
   if (process.platform !== 'win32') return false
@@ -37,21 +39,15 @@ export function isWin11AcrylicSupported(): boolean {
 
 export class WindowManager {
   private mainWin: BrowserWindow | null = null
-  private edgeBarWin: BrowserWindow | null = null
   private boundsPath: string
   private widgetBounds: SavedBounds
   private isProgrammaticMove = false
   private isQuitting = false
-  private interactionLocked = false
 
-  private isEdgePeekOpen = false
-  private isMainDragging = false
-  private isBarDragging = false
-  private waitCursorExitHandle = false
+  private isTucked = false
   private minOpenUntil = 0
-  private hoverTicks = 0
-  private outsideTicks = 0
-  private edgePollTimer: NodeJS.Timeout | null = null
+  private glideTimer: NodeJS.Timeout | null = null
+  private pointerDrag: DragOriginState | null = null
 
   constructor(
     private syncEngine: SyncEngine,
@@ -66,11 +62,8 @@ export class WindowManager {
     this.isQuitting = val
   }
 
-  setInteractionLock(locked: boolean): void {
-    this.interactionLocked = locked
-    if (locked) {
-      this.outsideTicks = 0
-    }
+  isEdgeTucked(): boolean {
+    return this.isTucked
   }
 
   getMainWindow(): BrowserWindow | null {
@@ -84,12 +77,19 @@ export class WindowManager {
         return {
           x: typeof parsed.x === 'number' ? parsed.x : undefined,
           y: typeof parsed.y === 'number' ? parsed.y : undefined,
-          width: Math.max(MIN_WIDGET_WIDTH, Math.min(760, Number(parsed.width) || DEFAULT_WIDGET_WIDTH)),
-          height: Math.max(MIN_WIDGET_HEIGHT, Math.min(900, Number(parsed.height) || DEFAULT_WIDGET_HEIGHT))
+          width: Math.max(
+            MIN_WIDGET_WIDTH,
+            Math.min(760, Number(parsed.width) || DEFAULT_WIDGET_WIDTH)
+          ),
+          height: Math.max(
+            MIN_WIDGET_HEIGHT,
+            Math.min(900, Number(parsed.height) || DEFAULT_WIDGET_HEIGHT)
+          ),
+          dockDisplayId: typeof parsed.dockDisplayId === 'number' ? parsed.dockDisplayId : undefined
         }
       }
     } catch {
-      // Use defaults on missing or invalid bounds file
+      // Fallback to default geometry
     }
     return { width: DEFAULT_WIDGET_WIDTH, height: DEFAULT_WIDGET_HEIGHT }
   }
@@ -100,8 +100,113 @@ export class WindowManager {
       if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
       writeFileSync(this.boundsPath, JSON.stringify(this.widgetBounds, null, 2), 'utf-8')
     } catch {
-      // Ignore transient write error
+      // Ignore transient disk write error
     }
+  }
+
+  /**
+   * 判断某块显示器的指定方向是否为真正的桌面外边界（避开双屏拼接缝，防止窗口藏入副屏或触发异构 DPI 震荡）
+   */
+  private isOuterScreenEdge(target: Display, side: 'left' | 'right' | 'top'): boolean {
+    const all = screen.getAllDisplays()
+    const tb = target.bounds
+
+    for (const other of all) {
+      if (other.id === target.id) continue
+      const ob = other.bounds
+      const verticalOverlap =
+        Math.min(tb.y + tb.height, ob.y + ob.height) - Math.max(tb.y, ob.y) > 40
+      const horizontalOverlap =
+        Math.min(tb.x + tb.width, ob.x + ob.width) - Math.max(tb.x, ob.x) > 40
+
+      if (side === 'left' && verticalOverlap && Math.abs(ob.x + ob.width - tb.x) <= 16) {
+        return false
+      }
+      if (side === 'right' && verticalOverlap && Math.abs(ob.x - (tb.x + tb.width)) <= 16) {
+        return false
+      }
+      if (side === 'top' && horizontalOverlap && Math.abs(ob.y + ob.height - tb.y) <= 16) {
+        return false
+      }
+    }
+    return true
+  }
+
+  private getDockDisplay(): Display {
+    const all = screen.getAllDisplays()
+    if (this.widgetBounds.dockDisplayId !== undefined) {
+      const matched = all.find((d) => d.id === this.widgetBounds.dockDisplayId)
+      if (matched) return matched
+    }
+    if (this.mainWin && !this.mainWin.isDestroyed()) {
+      return screen.getDisplayMatching(this.mainWin.getBounds())
+    }
+    return screen.getPrimaryDisplay()
+  }
+
+  private sendEdgeTuckState(tucked: boolean, cooldownMs = 0): void {
+    this.isTucked = tucked
+    if (!tucked) {
+      this.minOpenUntil = Date.now() + 280
+    }
+    if (!this.mainWin || this.mainWin.isDestroyed()) return
+    const payload: EdgeTuckPayload = { tucked, cooldownMs }
+    this.mainWin.webContents.send('edge:tuck-changed', payload)
+  }
+
+  private cancelGlide(): void {
+    if (this.glideTimer) {
+      clearInterval(this.glideTimer)
+      this.glideTimer = null
+    }
+  }
+
+  /**
+   * 单窗口同屏 60fps 缓动平移：全程保持窗口可见，不调用 hide/show 或切换 setResizable，彻底消除 DWM 亚克力重建闪烁
+   */
+  private glideMainTo(targetX: number, targetY: number, durationMs = GLIDE_DURATION_MS): void {
+    if (!this.mainWin || this.mainWin.isDestroyed()) return
+    this.cancelGlide()
+
+    const startBounds = this.mainWin.getBounds()
+    const startX = startBounds.x
+    const startY = startBounds.y
+    const w = startBounds.width
+    const h = startBounds.height
+
+    if (Math.abs(targetX - startX) <= 1 && Math.abs(targetY - startY) <= 1) {
+      this.isProgrammaticMove = true
+      this.mainWin.setBounds({ x: Math.round(targetX), y: Math.round(targetY), width: w, height: h })
+      setTimeout(() => {
+        this.isProgrammaticMove = false
+      }, 40)
+      return
+    }
+
+    const startedAt = Date.now()
+    this.isProgrammaticMove = true
+
+    this.glideTimer = setInterval(() => {
+      if (!this.mainWin || this.mainWin.isDestroyed()) {
+        this.cancelGlide()
+        this.isProgrammaticMove = false
+        return
+      }
+      const elapsed = Date.now() - startedAt
+      const progress = Math.min(1, elapsed / durationMs)
+      const eased = 1 - Math.pow(1 - progress, 3)
+
+      const curX = Math.round(startX + (targetX - startX) * eased)
+      const curY = Math.round(startY + (targetY - startY) * eased)
+      this.mainWin.setBounds({ x: curX, y: curY, width: w, height: h })
+
+      if (progress >= 1) {
+        this.cancelGlide()
+        setTimeout(() => {
+          this.isProgrammaticMove = false
+        }, 50)
+      }
+    }, 16)
   }
 
   private setMainSizeAndPosition(
@@ -110,6 +215,7 @@ export class WindowManager {
     allowResize: boolean
   ): void {
     if (!this.mainWin || this.mainWin.isDestroyed()) return
+    this.cancelGlide()
     this.isProgrammaticMove = true
     this.mainWin.setResizable(true)
     this.mainWin.setMinimumSize(minSize.w, minSize.h)
@@ -124,70 +230,7 @@ export class WindowManager {
     }
     setTimeout(() => {
       this.isProgrammaticMove = false
-    }, 120)
-  }
-
-  private setMainPositionOnly(x: number, y: number): void {
-    if (!this.mainWin || this.mainWin.isDestroyed()) return
-    this.isProgrammaticMove = true
-    this.mainWin.setPosition(Math.round(x), Math.round(y))
-    setTimeout(() => {
-      this.isProgrammaticMove = false
-    }, 80)
-  }
-
-  private ensureEdgeBarWindow(): BrowserWindow {
-    if (this.edgeBarWin && !this.edgeBarWin.isDestroyed()) {
-      return this.edgeBarWin
-    }
-
-    this.edgeBarWin = new BrowserWindow({
-      width: EDGE_BAR_THICKNESS,
-      height: EDGE_BAR_LENGTH,
-      frame: false,
-      transparent: true,
-      backgroundColor: '#00000000',
-      hasShadow: false,
-      resizable: false,
-      movable: true,
-      minimizable: false,
-      maximizable: false,
-      fullscreenable: false,
-      alwaysOnTop: true,
-      skipTaskbar: true,
-      show: false,
-      webPreferences: {
-        preload: this.preloadPath,
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: false
-      }
-    })
-
-    this.edgeBarWin.setAlwaysOnTop(true, 'screen-saver')
-
-    if (process.platform === 'win32') {
-      this.edgeBarWin.hookWindowMessage(WM_ENTERSIZEMOVE, () => {
-        this.isBarDragging = true
-        this.hoverTicks = 0
-      })
-      this.edgeBarWin.hookWindowMessage(WM_EXITSIZEMOVE, () => {
-        this.isBarDragging = false
-        this.handleEdgeBarDragEnd()
-      })
-    }
-
-    if (this.rendererEntry.url) {
-      void this.edgeBarWin.loadURL(`${this.rendererEntry.url}?view=edge-bar`)
-    } else if (this.rendererEntry.file) {
-      void this.edgeBarWin.loadFile(this.rendererEntry.file, { query: { view: 'edge-bar' } })
-    }
-
-    this.edgeBarWin.on('closed', () => {
-      this.edgeBarWin = null
-    })
-
-    return this.edgeBarWin
+    }, 100)
   }
 
   createMainWindow(startHidden = false): BrowserWindow {
@@ -214,7 +257,7 @@ export class WindowManager {
       hasShadow: true,
       maximizable: false,
       fullscreenable: false,
-      resizable: settings.mode !== 'mini',
+      resizable: settings.mode === 'widget',
       skipTaskbar: true,
       show: false,
       webPreferences: {
@@ -225,23 +268,18 @@ export class WindowManager {
       }
     })
 
-    this.ensureEdgeBarWindow()
     this.applyPinState()
 
     if (process.platform === 'win32') {
-      this.mainWin.hookWindowMessage(WM_ENTERSIZEMOVE, () => {
-        this.isMainDragging = true
-        this.outsideTicks = 0
-        this.hoverTicks = 0
-      })
       this.mainWin.hookWindowMessage(WM_EXITSIZEMOVE, () => {
-        this.isMainDragging = false
-        this.handleMainDragEnd()
+        if (!this.isProgrammaticMove) {
+          this.handleFreeWidgetDragEnd()
+        }
       })
     } else {
       this.mainWin.on('moved', () => {
         if (!this.isProgrammaticMove) {
-          this.handleMainDragEnd()
+          this.handleFreeWidgetDragEnd()
         }
       })
     }
@@ -257,7 +295,8 @@ export class WindowManager {
       if (!this.mainWin) return
       const curSettings = this.syncEngine.getSettings()
       if (curSettings.mode === 'edge') {
-        this.enterEdgeTucked(curSettings.dockSide, false)
+        this.applyEdgeDockPosition(curSettings.dockSide, true, 0, false)
+        if (!startHidden) this.mainWin.show()
       } else if (curSettings.mode === 'mini') {
         this.applyMiniGeometry()
         if (!startHidden) this.mainWin.show()
@@ -267,9 +306,9 @@ export class WindowManager {
     })
 
     this.mainWin.on('resized', () => {
-      if (!this.mainWin || this.isProgrammaticMove || this.isMainDragging) return
+      if (!this.mainWin || this.isProgrammaticMove) return
       const curSettings = this.syncEngine.getSettings()
-      if (curSettings.mode === 'widget' || curSettings.mode === 'edge') {
+      if (curSettings.mode === 'widget') {
         const b = this.mainWin.getBounds()
         this.widgetBounds.width = b.width
         this.widgetBounds.height = b.height
@@ -280,9 +319,8 @@ export class WindowManager {
     this.mainWin.on('close', (e) => {
       if (!this.isQuitting) {
         e.preventDefault()
+        this.cancelGlide()
         this.mainWin?.hide()
-        this.edgeBarWin?.hide()
-        this.stopEdgePolling()
         this.syncEngine.restartPollingTimer(true)
       }
     })
@@ -300,123 +338,37 @@ export class WindowManager {
     return this.mainWin
   }
 
-  private handleMainDragEnd(): void {
+  private handleFreeWidgetDragEnd(): void {
     if (!this.mainWin || this.mainWin.isDestroyed()) return
     const curSettings = this.syncEngine.getSettings()
+    if (curSettings.mode !== 'widget') return
+
     const b = this.mainWin.getBounds()
     const display = screen.getDisplayMatching(b)
     const wa = display.workArea
 
-    if (curSettings.mode === 'edge') {
-      const detachDist = 22
-      const detached =
-        (curSettings.dockSide === 'right' && b.x < wa.x + wa.width - b.width - detachDist) ||
-        (curSettings.dockSide === 'left' && b.x > wa.x + detachDist) ||
-        (curSettings.dockSide === 'top' && b.y > wa.y + detachDist)
-
-      if (detached) {
-        this.isEdgePeekOpen = false
-        this.stopEdgePolling()
-        this.edgeBarWin?.hide()
-        this.widgetBounds = { x: b.x, y: b.y, width: b.width, height: b.height }
-        this.saveBounds()
-        this.syncEngine.updateSettings({ mode: 'widget', dockSide: 'none' })
-        this.applyPinState()
-      } else {
-        // 用户沿边缘上下/左右微调了停靠坐标，保持贴边并对齐边缘
-        const alignedX =
-          curSettings.dockSide === 'right'
-            ? wa.x + wa.width - b.width
-            : curSettings.dockSide === 'left'
-              ? wa.x
-              : Math.max(wa.x + 12, Math.min(b.x, wa.x + wa.width - b.width - 12))
-        const alignedY =
-          curSettings.dockSide === 'top'
-            ? wa.y
-            : Math.max(wa.y + 12, Math.min(b.y, wa.y + wa.height - b.height - 12))
-
-        this.widgetBounds = { x: alignedX, y: alignedY, width: b.width, height: b.height }
-        this.saveBounds()
-        this.setMainPositionOnly(alignedX, alignedY)
-        this.minOpenUntil = Date.now() + MIN_OPEN_HOLD_MS
-      }
-      return
-    }
-
-    if (curSettings.mode === 'widget') {
-      this.widgetBounds = { x: b.x, y: b.y, width: b.width, height: b.height }
-      this.saveBounds()
-
-      if (curSettings.autoEdgeSnap) {
-        const snapThreshold = 12
-        if (b.x <= wa.x + snapThreshold) {
-          this.setMode('edge', 'left')
-        } else if (b.x + b.width >= wa.x + wa.width - snapThreshold) {
-          this.setMode('edge', 'right')
-        } else if (b.y <= wa.y + snapThreshold) {
-          this.setMode('edge', 'top')
-        }
-      }
-    }
-  }
-
-  private handleEdgeBarDragEnd(): void {
-    if (!this.edgeBarWin || this.edgeBarWin.isDestroyed() || !this.mainWin) return
-    const curSettings = this.syncEngine.getSettings()
-    if (curSettings.mode !== 'edge') return
-
-    const barBounds = this.edgeBarWin.getBounds()
-    const display = screen.getDisplayMatching(barBounds)
-    const wa = display.workArea
-    const w = Math.max(MIN_WIDGET_WIDTH, this.widgetBounds.width || DEFAULT_WIDGET_WIDTH)
-    const h = Math.max(MIN_WIDGET_HEIGHT, this.widgetBounds.height || DEFAULT_WIDGET_HEIGHT)
-    const detachDist = 26
-
-    const pulledAway =
-      (curSettings.dockSide === 'right' &&
-        barBounds.x < wa.x + wa.width - EDGE_BAR_THICKNESS - detachDist) ||
-      (curSettings.dockSide === 'left' && barBounds.x > wa.x + detachDist) ||
-      (curSettings.dockSide === 'top' && barBounds.y > wa.y + detachDist)
-
-    if (pulledAway) {
-      // 用户直接将边缘胶囊往屏幕内侧拖出：在当前鼠标位置恢复完整挂件
-      const cursor = screen.getCursorScreenPoint()
-      const targetX = Math.max(
-        wa.x + 28,
-        Math.min(Math.round(cursor.x - w / 2), wa.x + wa.width - w - 28)
-      )
-      const targetY = Math.max(
-        wa.y + 28,
-        Math.min(Math.round(cursor.y - 24), wa.y + wa.height - h - 28)
-      )
-      this.widgetBounds = { x: targetX, y: targetY, width: w, height: h }
-      this.saveBounds()
-      this.setMode('widget', 'none')
-      return
-    }
-
-    // 用户沿屏幕边缘拖动胶囊以调整停靠位置：吸附回边缘并记录新高度
-    if (curSettings.dockSide === 'top') {
-      const targetWidgetX = Math.max(
-        wa.x + 12,
-        Math.min(
-          barBounds.x - Math.round((w - EDGE_BAR_LENGTH) / 2),
-          wa.x + wa.width - w - 12
-        )
-      )
-      this.widgetBounds.x = targetWidgetX
-    } else {
-      const targetWidgetY = Math.max(
-        wa.y + 12,
-        Math.min(
-          barBounds.y - Math.round((h - EDGE_BAR_LENGTH) / 2),
-          wa.y + wa.height - h - 12
-        )
-      )
-      this.widgetBounds.y = targetWidgetY
+    this.widgetBounds = {
+      x: b.x,
+      y: b.y,
+      width: b.width,
+      height: b.height,
+      dockDisplayId: display.id
     }
     this.saveBounds()
-    this.positionEdgeBar(curSettings.dockSide, wa, w, h)
+
+    if (!curSettings.autoEdgeSnap) return
+
+    const snapThreshold = 14
+    if (b.x <= wa.x + snapThreshold && this.isOuterScreenEdge(display, 'left')) {
+      this.setMode('edge', 'left')
+    } else if (
+      b.x + b.width >= wa.x + wa.width - snapThreshold &&
+      this.isOuterScreenEdge(display, 'right')
+    ) {
+      this.setMode('edge', 'right')
+    } else if (b.y <= wa.y + snapThreshold && this.isOuterScreenEdge(display, 'top')) {
+      this.setMode('edge', 'top')
+    }
   }
 
   applyPinState(): void {
@@ -430,7 +382,10 @@ export class WindowManager {
     if (!this.mainWin || this.mainWin.isDestroyed()) return
     const settings = this.syncEngine.getSettings()
     if (settings.mode === 'edge') {
-      this.setMode('widget', 'none')
+      if (!this.mainWin.isVisible()) {
+        this.mainWin.show()
+      }
+      this.setEdgePeek(this.isTucked)
       return
     }
 
@@ -461,14 +416,20 @@ export class WindowManager {
 
     if (prev.mode === 'widget') {
       const b = this.mainWin.getBounds()
-      this.widgetBounds = { x: b.x, y: b.y, width: b.width, height: b.height }
+      const disp = screen.getDisplayMatching(b)
+      this.widgetBounds = {
+        x: b.x,
+        y: b.y,
+        width: b.width,
+        height: b.height,
+        dockDisplayId: disp.id
+      }
       this.saveBounds()
     }
 
     if (mode === 'widget') {
-      this.isEdgePeekOpen = false
-      this.stopEdgePolling()
-      this.edgeBarWin?.hide()
+      this.cancelGlide()
+      this.sendEdgeTuckState(false, 0)
       this.syncEngine.updateSettings({ mode: 'widget', dockSide: 'none' })
       this.applyWidgetGeometry()
       this.mainWin.show()
@@ -478,9 +439,8 @@ export class WindowManager {
     }
 
     if (mode === 'mini') {
-      this.isEdgePeekOpen = false
-      this.stopEdgePolling()
-      this.edgeBarWin?.hide()
+      this.cancelGlide()
+      this.sendEdgeTuckState(false, 0)
       this.syncEngine.updateSettings({ mode: 'mini', dockSide: 'none' })
       this.applyMiniGeometry()
       this.mainWin.show()
@@ -489,8 +449,20 @@ export class WindowManager {
     }
 
     if (mode === 'edge') {
-      const resolvedDock: DockSide = dockSide && dockSide !== 'none' ? dockSide : 'right'
-      // 若从迷你胶囊切入贴边，先恢复主窗口标准宽高以免尺寸错位
+      const display = this.getDockDisplay()
+      this.widgetBounds.dockDisplayId = display.id
+      let resolvedDock: DockSide = dockSide && dockSide !== 'none' ? dockSide : 'right'
+
+      // 若请求停靠的方向是双屏拼接内缝，自动就近切换到当前屏幕真正的外边缘
+      if (
+        (resolvedDock === 'right' || resolvedDock === 'left' || resolvedDock === 'top') &&
+        !this.isOuterScreenEdge(display, resolvedDock)
+      ) {
+        if (this.isOuterScreenEdge(display, 'right')) resolvedDock = 'right'
+        else if (this.isOuterScreenEdge(display, 'left')) resolvedDock = 'left'
+        else resolvedDock = 'top'
+      }
+
       if (prev.mode === 'mini') {
         const w = Math.max(MIN_WIDGET_WIDTH, this.widgetBounds.width || DEFAULT_WIDGET_WIDTH)
         const h = Math.max(MIN_WIDGET_HEIGHT, this.widgetBounds.height || DEFAULT_WIDGET_HEIGHT)
@@ -498,19 +470,209 @@ export class WindowManager {
         this.setMainSizeAndPosition(
           { x: cur.x, y: cur.y, width: w, height: h },
           { w: MIN_WIDGET_WIDTH, h: MIN_WIDGET_HEIGHT },
-          true
+          false
         )
+      } else {
+        // 贴边期间固定禁用系统缩放边框，使外露的 12px 胶囊全区域均可干净响应指针悬停与拖拽
+        this.mainWin.setResizable(false)
       }
+
+      this.saveBounds()
       this.syncEngine.updateSettings({ mode: 'edge', dockSide: resolvedDock })
       this.applyPinState()
-      this.enterEdgeTucked(resolvedDock, true)
+      if (!this.mainWin.isVisible()) {
+        this.mainWin.show()
+      }
+      this.applyEdgeDockPosition(resolvedDock, true, 420, true)
     }
+  }
+
+  setEdgePeek(open: boolean): void {
+    const settings = this.syncEngine.getSettings()
+    if (settings.mode !== 'edge' || this.pointerDrag) return
+    if (!open && Date.now() < this.minOpenUntil) return
+    if (this.isTucked === !open) return
+    this.applyEdgeDockPosition(settings.dockSide, !open, 0, true)
+  }
+
+  private computeEdgePosition(
+    display: Display,
+    dockSide: DockSide,
+    tucked: boolean,
+    w: number,
+    h: number
+  ): { x: number; y: number } {
+    const wa = display.workArea
+    const clampedY = Math.max(
+      wa.y + 12,
+      Math.min(this.widgetBounds.y ?? wa.y + 64, wa.y + wa.height - h - 12)
+    )
+    const clampedX = Math.max(
+      wa.x + 12,
+      Math.min(this.widgetBounds.x ?? wa.x + 64, wa.x + wa.width - w - 12)
+    )
+
+    if (dockSide === 'right') {
+      return {
+        x: tucked ? wa.x + wa.width - PEEK_STRIP_PX : wa.x + wa.width - w,
+        y: clampedY
+      }
+    }
+    if (dockSide === 'left') {
+      return {
+        x: tucked ? wa.x - w + PEEK_STRIP_PX : wa.x,
+        y: clampedY
+      }
+    }
+    return {
+      x: clampedX,
+      y: tucked ? wa.y - h + PEEK_STRIP_PX : wa.y
+    }
+  }
+
+  private applyEdgeDockPosition(
+    dockSide: DockSide,
+    tucked: boolean,
+    cooldownMs: number,
+    animate: boolean
+  ): void {
+    if (!this.mainWin || this.mainWin.isDestroyed()) return
+    const display = this.getDockDisplay()
+    const cur = this.mainWin.getBounds()
+    const pos = this.computeEdgePosition(display, dockSide, tucked, cur.width, cur.height)
+
+    this.sendEdgeTuckState(tucked, cooldownMs)
+    if (animate) {
+      this.glideMainTo(pos.x, pos.y, GLIDE_DURATION_MS)
+    } else {
+      this.glideMainTo(pos.x, pos.y, 0)
+    }
+  }
+
+  // ==================== W3C PointerCapture 边缘胶囊与贴边顶栏丝滑拖拽 ====================
+
+  beginEdgePointerDrag(): void {
+    if (!this.mainWin || this.mainWin.isDestroyed()) return
+    const settings = this.syncEngine.getSettings()
+    if (settings.mode !== 'edge') return
+
+    this.cancelGlide()
+    this.pointerDrag = {
+      startWinBounds: this.mainWin.getBounds(),
+      wasTucked: this.isTucked,
+      dockSide: settings.dockSide,
+      display: this.getDockDisplay(),
+      detachedLive: false
+    }
+  }
+
+  moveEdgePointerDrag(dx: number, dy: number): void {
+    if (!this.mainWin || this.mainWin.isDestroyed() || !this.pointerDrag) return
+    const { startWinBounds, wasTucked, dockSide, display } = this.pointerDrag
+    const wa = display.workArea
+    const w = startWinBounds.width
+    const h = startWinBounds.height
+    const detachThreshold = 34
+
+    // 检测用户是否将胶囊或贴边窗口往屏幕内侧拉出超过阈值
+    const pulledInward =
+      (dockSide === 'right' && dx < -detachThreshold) ||
+      (dockSide === 'left' && dx > detachThreshold) ||
+      (dockSide === 'top' && dy > detachThreshold)
+
+    if (pulledInward || this.pointerDrag.detachedLive) {
+      if (!this.pointerDrag.detachedLive) {
+        this.pointerDrag.detachedLive = true
+        this.sendEdgeTuckState(false, 0)
+      }
+
+      let freeX = startWinBounds.x + dx
+      let freeY = startWinBounds.y + dy
+      if (wasTucked) {
+        if (dockSide === 'right') {
+          freeX = wa.x + wa.width - w + (dx + detachThreshold)
+        } else if (dockSide === 'left') {
+          freeX = wa.x + (dx - detachThreshold)
+        } else if (dockSide === 'top') {
+          freeY = wa.y + (dy - detachThreshold)
+        }
+      }
+
+      this.isProgrammaticMove = true
+      this.mainWin.setBounds({
+        x: Math.round(freeX),
+        y: Math.round(freeY),
+        width: w,
+        height: h
+      })
+      return
+    }
+
+    // 沿当前停靠边缘丝滑上下/左右滑动调整位置
+    this.isProgrammaticMove = true
+    if (dockSide === 'top') {
+      const nextX = Math.max(wa.x + 12, Math.min(startWinBounds.x + dx, wa.x + wa.width - w - 12))
+      this.widgetBounds.x = nextX
+      this.mainWin.setBounds({ x: Math.round(nextX), y: startWinBounds.y, width: w, height: h })
+    } else {
+      const nextY = Math.max(wa.y + 12, Math.min(startWinBounds.y + dy, wa.y + wa.height - h - 12))
+      this.widgetBounds.y = nextY
+      this.mainWin.setBounds({ x: startWinBounds.x, y: Math.round(nextY), width: w, height: h })
+    }
+  }
+
+  endEdgePointerDrag(dx: number, dy: number): void {
+    if (!this.mainWin || this.mainWin.isDestroyed() || !this.pointerDrag) return
+    const drag = this.pointerDrag
+    this.pointerDrag = null
+    setTimeout(() => {
+      this.isProgrammaticMove = false
+    }, 60)
+
+    const movedDist = Math.hypot(dx, dy)
+
+    // 轻点边缘胶囊（位移 < 5px）：平滑滑出主挂件
+    if (drag.wasTucked && movedDist < 5) {
+      this.applyEdgeDockPosition(drag.dockSide, false, 0, true)
+      return
+    }
+
+    // 已往屏幕内侧拖离边缘：正式解除贴边恢复自由悬浮模式
+    if (drag.detachedLive) {
+      const finalBounds = this.mainWin.getBounds()
+      const curDisp = screen.getDisplayMatching(finalBounds)
+      const wa = curDisp.workArea
+      const safeX = Math.max(
+        wa.x + 24,
+        Math.min(finalBounds.x, wa.x + wa.width - finalBounds.width - 24)
+      )
+      const safeY = Math.max(
+        wa.y + 24,
+        Math.min(finalBounds.y, wa.y + wa.height - finalBounds.height - 24)
+      )
+      this.widgetBounds = {
+        x: safeX,
+        y: safeY,
+        width: finalBounds.width,
+        height: finalBounds.height,
+        dockDisplayId: curDisp.id
+      }
+      this.saveBounds()
+      this.sendEdgeTuckState(false, 0)
+      this.mainWin.setResizable(true)
+      this.syncEngine.updateSettings({ mode: 'widget', dockSide: 'none' })
+      this.applyPinState()
+      this.glideMainTo(safeX, safeY, 90)
+      return
+    }
+
+    // 沿边缘调整了停靠高度：持久化新高度并保持当前收放状态
+    this.saveBounds()
   }
 
   private applyWidgetGeometry(): void {
     if (!this.mainWin || this.mainWin.isDestroyed()) return
-    const refBounds = this.mainWin.getBounds()
-    const display = screen.getDisplayMatching(refBounds)
+    const display = this.getDockDisplay()
     const wa = display.workArea
 
     const w = Math.max(MIN_WIDGET_WIDTH, this.widgetBounds.width || DEFAULT_WIDGET_WIDTH)
@@ -520,7 +682,7 @@ export class WindowManager {
     x = Math.max(wa.x + 28, Math.min(x, wa.x + wa.width - w - 28))
     y = Math.max(wa.y + 28, Math.min(y, wa.y + wa.height - h - 28))
 
-    this.widgetBounds = { x, y, width: w, height: h }
+    this.widgetBounds = { x, y, width: w, height: h, dockDisplayId: display.id }
     this.saveBounds()
     this.setMainSizeAndPosition(
       { x, y, width: w, height: h },
@@ -543,165 +705,7 @@ export class WindowManager {
     )
   }
 
-  private positionEdgeBar(dockSide: DockSide, wa: Electron.Rectangle, w: number, h: number): void {
-    const bar = this.ensureEdgeBarWindow()
-    if (dockSide === 'top') {
-      const centerX =
-        (this.widgetBounds.x ?? wa.x + wa.width / 2) + Math.round((w - EDGE_BAR_LENGTH) / 2)
-      const x = Math.max(wa.x + 24, Math.min(centerX, wa.x + wa.width - EDGE_BAR_LENGTH - 24))
-      bar.setBounds({ x, y: wa.y, width: EDGE_BAR_LENGTH, height: EDGE_BAR_THICKNESS })
-    } else {
-      const x = dockSide === 'left' ? wa.x : wa.x + wa.width - EDGE_BAR_THICKNESS
-      const centerY =
-        (this.widgetBounds.y ?? wa.y + 100) + Math.round((h - EDGE_BAR_LENGTH) / 2)
-      const y = Math.max(wa.y + 28, Math.min(centerY, wa.y + wa.height - EDGE_BAR_LENGTH - 28))
-      bar.setBounds({ x, y, width: EDGE_BAR_THICKNESS, height: EDGE_BAR_LENGTH })
-    }
-  }
-
-  private enterEdgeTucked(dockSide: DockSide, justDocked: boolean): void {
-    if (!this.mainWin || this.mainWin.isDestroyed()) return
-    const refRect = {
-      x: this.widgetBounds.x ?? this.mainWin.getBounds().x,
-      y: this.widgetBounds.y ?? this.mainWin.getBounds().y,
-      width: Math.max(MIN_WIDGET_WIDTH, this.widgetBounds.width || DEFAULT_WIDGET_WIDTH),
-      height: Math.max(MIN_WIDGET_HEIGHT, this.widgetBounds.height || DEFAULT_WIDGET_HEIGHT)
-    }
-    const display = screen.getDisplayMatching(refRect)
-    const wa = display.workArea
-
-    this.isEdgePeekOpen = false
-    this.hoverTicks = 0
-    this.outsideTicks = 0
-    this.waitCursorExitHandle = justDocked
-
-    this.positionEdgeBar(dockSide, wa, refRect.width, refRect.height)
-    const bar = this.ensureEdgeBarWindow()
-    bar.showInactive()
-    this.mainWin.hide()
-    this.startEdgePolling()
-  }
-
-  private openEdgePeek(dockSide: DockSide): void {
-    if (!this.mainWin || this.mainWin.isDestroyed() || this.isEdgePeekOpen) return
-    const w = Math.max(MIN_WIDGET_WIDTH, this.widgetBounds.width || DEFAULT_WIDGET_WIDTH)
-    const h = Math.max(MIN_WIDGET_HEIGHT, this.widgetBounds.height || DEFAULT_WIDGET_HEIGHT)
-    const refRect = {
-      x: this.widgetBounds.x ?? this.mainWin.getBounds().x,
-      y: this.widgetBounds.y ?? this.mainWin.getBounds().y,
-      width: w,
-      height: h
-    }
-    const display = screen.getDisplayMatching(refRect)
-    const wa = display.workArea
-
-    let x = refRect.x
-    let y = Math.max(wa.y + 12, Math.min(refRect.y, wa.y + wa.height - h - 12))
-    if (dockSide === 'right') {
-      x = wa.x + wa.width - w
-    } else if (dockSide === 'left') {
-      x = wa.x
-    } else if (dockSide === 'top') {
-      x = Math.max(wa.x + 12, Math.min(refRect.x, wa.x + wa.width - w - 12))
-      y = wa.y
-    }
-
-    this.isEdgePeekOpen = true
-    this.hoverTicks = 0
-    this.outsideTicks = 0
-    this.minOpenUntil = Date.now() + MIN_OPEN_HOLD_MS
-
-    // 仅平移坐标而不触发 setResizable，避免重建 DWM 亚克力表面造成闪烁；先显示主窗再隐藏细条消除帧间隙
-    this.setMainPositionOnly(x, y)
-    this.mainWin.showInactive()
-    setTimeout(() => {
-      if (this.isEdgePeekOpen) {
-        this.edgeBarWin?.hide()
-      }
-    }, 25)
-  }
-
-  private isPointInRect(pt: Electron.Point, rect: Electron.Rectangle, pad = 0): boolean {
-    return (
-      pt.x >= rect.x - pad &&
-      pt.x <= rect.x + rect.width + pad &&
-      pt.y >= rect.y - pad &&
-      pt.y <= rect.y + rect.height + pad
-    )
-  }
-
-  private startEdgePolling(): void {
-    if (this.edgePollTimer) return
-    this.edgePollTimer = setInterval(() => {
-      const settings = this.syncEngine.getSettings()
-      if (settings.mode !== 'edge') {
-        this.stopEdgePolling()
-        return
-      }
-
-      // 拖拽主窗口或拖拽边缘细条期间完全挂起自动收放检测
-      if (this.isMainDragging || this.isBarDragging) {
-        this.hoverTicks = 0
-        this.outsideTicks = 0
-        return
-      }
-
-      const cursor = screen.getCursorScreenPoint()
-
-      if (!this.isEdgePeekOpen) {
-        if (!this.edgeBarWin || this.edgeBarWin.isDestroyed()) return
-        const barBounds = this.edgeBarWin.getBounds()
-
-        if (this.waitCursorExitHandle) {
-          if (!this.isPointInRect(cursor, barBounds, 20)) {
-            this.waitCursorExitHandle = false
-          }
-          return
-        }
-
-        if (this.isPointInRect(cursor, barBounds, 3)) {
-          this.hoverTicks += 1
-          if (this.hoverTicks >= HOVER_OPEN_TICKS) {
-            this.openEdgePeek(settings.dockSide)
-          }
-        } else {
-          this.hoverTicks = 0
-        }
-      } else {
-        if (!this.mainWin || this.mainWin.isDestroyed()) return
-        if (Date.now() < this.minOpenUntil || this.interactionLocked) {
-          this.outsideTicks = 0
-          return
-        }
-
-        const winBounds = this.mainWin.getBounds()
-        if (this.isPointInRect(cursor, winBounds, 22)) {
-          this.outsideTicks = 0
-        } else {
-          this.outsideTicks += 1
-          if (this.outsideTicks >= HOVER_CLOSE_TICKS) {
-            this.enterEdgeTucked(settings.dockSide, false)
-          }
-        }
-      }
-    }, POLL_INTERVAL_MS)
-  }
-
-  private stopEdgePolling(): void {
-    if (this.edgePollTimer) {
-      clearInterval(this.edgePollTimer)
-      this.edgePollTimer = null
-    }
-    this.hoverTicks = 0
-    this.outsideTicks = 0
-    this.waitCursorExitHandle = false
-  }
-
   dispose(): void {
-    this.stopEdgePolling()
-    if (this.edgeBarWin && !this.edgeBarWin.isDestroyed()) {
-      this.edgeBarWin.destroy()
-    }
-    this.edgeBarWin = null
+    this.cancelGlide()
   }
 }

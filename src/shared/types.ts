@@ -75,8 +75,14 @@ export interface WidgetSettings {
   dockSide: DockSide
 }
 
+export interface EdgeTuckPayload {
+  tucked: boolean
+  cooldownMs?: number
+}
+
 export interface AppSnapshot {
   appVersion: string
+  edgeTucked?: boolean
   todos: TodoItem[]
   notes: NoteItem[]
   folders: NoteFolder[]
@@ -97,6 +103,7 @@ export interface SaveNotePayload {
 export interface MiNoteBridgeAPI {
   getSnapshot: () => Promise<AppSnapshot>
   onStateChanged: (callback: (snapshot: AppSnapshot) => void) => () => void
+  onEdgeTuckChanged: (callback: (payload: EdgeTuckPayload) => void) => () => void
 
   addTodo: (text: string, tag?: string) => Promise<AppSnapshot>
   toggleTodo: (id: string) => Promise<AppSnapshot>
@@ -115,7 +122,10 @@ export interface MiNoteBridgeAPI {
 
   updateSettings: (partial: Partial<WidgetSettings>) => Promise<AppSnapshot>
   setMode: (mode: WindowMode, dockSide?: DockSide) => Promise<AppSnapshot>
-  setInteractionLock: (locked: boolean) => Promise<void>
+  setEdgePeek: (open: boolean) => Promise<void>
+  edgeDragStart: () => Promise<void>
+  edgeDragMove: (dx: number, dy: number) => void
+  edgeDragEnd: (dx: number, dy: number) => Promise<void>
   hideMainWindow: () => Promise<void>
   hideQuickCapture: () => Promise<void>
 }

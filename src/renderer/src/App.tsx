@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { AlertCircle, Search, UserCheck, UserPlus, X } from 'lucide-react'
 import { useAppStore } from './store/useAppStore'
 import { TitleBar } from './components/TitleBar'
@@ -13,7 +13,6 @@ import { QuickCaptureView } from './components/QuickCaptureView'
 export const App: React.FC = () => {
   const viewParam = new URLSearchParams(window.location.search).get('view')
   const isQuickWindow = viewParam === 'quick'
-  const isEdgeBarWindow = viewParam === 'edge-bar'
 
   const snapshot = useAppStore((s) => s.snapshot)
   const init = useAppStore((s) => s.init)
@@ -30,38 +29,39 @@ export const App: React.FC = () => {
   const openLogin = useAppStore((s) => s.openLogin)
 
   const [showSearch, setShowSearch] = useState(false)
+  const [isTucked, setIsTucked] = useState(false)
+  const [cooldownUntil, setCooldownUntil] = useState(0)
+  const isEdgeDraggingRef = useRef(false)
+  const closeTimerRef = useRef<NodeJS.Timeout | null>(null)
+
+  const clearCloseTimer = (): void => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current)
+      closeTimerRef.current = null
+    }
+  }
 
   useEffect(() => {
-    if (!isQuickWindow && !isEdgeBarWindow) {
-      void init()
-    }
-  }, [isQuickWindow, isEdgeBarWindow])
-
-  // 监听输入框聚焦或弹出面板打开状态，通知主进程在打字/调设置期间暂停自动缩回边缘
-  useEffect(() => {
-    if (isQuickWindow || isEdgeBarWindow) return
-    const syncFocusLock = (): void => {
-      const tag = document.activeElement?.tagName
-      const inputFocused = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
-      const locked =
-        inputFocused || Boolean(editingNoteId) || showOpacityPopover || showSettings
-      void window.minote.setInteractionLock(locked)
-    }
-    syncFocusLock()
-    window.addEventListener('focusin', syncFocusLock)
-    window.addEventListener('focusout', syncFocusLock)
+    if (isQuickWindow) return
+    void init().then(() => {
+      const snap = useAppStore.getState().snapshot
+      if (snap?.edgeTucked !== undefined) {
+        setIsTucked(snap.edgeTucked)
+      }
+    })
+    const offEdge = window.minote.onEdgeTuckChanged(({ tucked, cooldownMs }) => {
+      clearCloseTimer()
+      setIsTucked(tucked)
+      setCooldownUntil(cooldownMs ? Date.now() + cooldownMs : 0)
+    })
     return () => {
-      window.removeEventListener('focusin', syncFocusLock)
-      window.removeEventListener('focusout', syncFocusLock)
+      offEdge()
+      clearCloseTimer()
     }
-  }, [isQuickWindow, isEdgeBarWindow, editingNoteId, showOpacityPopover, showSettings])
+  }, [isQuickWindow])
 
   if (isQuickWindow) {
     return <QuickCaptureView />
-  }
-
-  if (isEdgeBarWindow) {
-    return <EdgeHandleView />
   }
 
   if (!snapshot) {
@@ -90,17 +90,58 @@ export const App: React.FC = () => {
     transition: 'background-color 0.22s ease, color 0.18s ease'
   }
 
+  const handleRootPointerEnter = (): void => {
+    setIsHovered(true)
+    clearCloseTimer()
+  }
+
+  const handleRootPointerLeave = (): void => {
+    setIsHovered(false)
+    if (settings.mode !== 'edge' || isTucked || isEdgeDraggingRef.current) return
+
+    clearCloseTimer()
+    closeTimerRef.current = setTimeout(() => {
+      if (isEdgeDraggingRef.current) return
+      const activeTag = document.activeElement?.tagName
+      const inputFocused =
+        activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT'
+      if (inputFocused || editingNoteId || showOpacityPopover || showSettings) return
+      void window.minote.setEdgePeek(false)
+    }, 320)
+  }
+
   return (
     <div
-      onMouseEnter={() => setIsHovered(true)}
-      onMouseLeave={() => setIsHovered(false)}
+      onPointerEnter={handleRootPointerEnter}
+      onPointerLeave={handleRootPointerLeave}
       style={surfaceStyle}
       className={`acrylic-grain relative w-full h-full flex flex-col overflow-hidden ${
         resolvedDark ? 'glass-hairline-dark' : 'glass-hairline-light'
       }`}
     >
-      <div className="relative z-10 flex flex-col w-full h-full min-h-0">
-        <TitleBar />
+      {/* 贴边收起态覆盖在屏内 12px 可见边缘上的感应与拖拽胶囊条 */}
+      {settings.mode === 'edge' && isTucked && (
+        <EdgeHandleView
+          dockSide={settings.dockSide}
+          cooldownUntil={cooldownUntil}
+          onDragActiveChange={(dragging) => {
+            isEdgeDraggingRef.current = dragging
+            if (dragging) clearCloseTimer()
+          }}
+        />
+      )}
+
+      <div
+        className={`relative z-10 flex flex-col w-full h-full min-h-0 transition-opacity duration-150 ${
+          settings.mode === 'edge' && isTucked ? 'opacity-0 pointer-events-none' : 'opacity-100'
+        }`}
+      >
+        <TitleBar
+          onEdgeHeaderDragChange={(dragging) => {
+            isEdgeDraggingRef.current = dragging
+            if (dragging) clearCloseTimer()
+          }}
+        />
 
         {auth.needsVerify && (
           <div className="no-drag mx-3.5 mb-2 px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-500/25 flex items-center justify-between gap-2 text-xs">

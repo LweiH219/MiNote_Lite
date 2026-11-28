@@ -1,6 +1,6 @@
 {
   "name": "minote-lite",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "小米云服务笔记与待办极简桌面插件",
   "main": "./out/main/index.js",
   "author": "MiNote Lite",

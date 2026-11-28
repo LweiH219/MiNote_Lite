@@ -21,7 +21,7 @@ let quickCapture: QuickCaptureManager
 let trayManager: TrayManager
 
 function broadcastSnapshot(): void {
-  const snap = syncEngine.getSnapshot()
+  const snap = { ...syncEngine.getSnapshot(), edgeTucked: windowManager?.isEdgeTucked() ?? false }
   for (const win of BrowserWindow.getAllWindows()) {
     if (!win.isDestroyed()) {
       win.webContents.send('state:changed', snap)
@@ -30,7 +30,10 @@ function broadcastSnapshot(): void {
 }
 
 function registerIpcHandlers(): void {
-  ipcMain.handle('app:get-snapshot', () => syncEngine.getSnapshot())
+  ipcMain.handle('app:get-snapshot', () => ({
+    ...syncEngine.getSnapshot(),
+    edgeTucked: windowManager?.isEdgeTucked() ?? false
+  }))
 
   ipcMain.handle('todo:add', (_e, text: string, tag?: string) => syncEngine.addTodo(text, tag))
   ipcMain.handle('todo:toggle', (_e, id: string) => syncEngine.toggleTodo(id))
@@ -83,8 +86,20 @@ function registerIpcHandlers(): void {
     return syncEngine.getSnapshot()
   })
 
-  ipcMain.handle('window:set-interaction-lock', (_e, locked: boolean) => {
-    windowManager.setInteractionLock(locked)
+  ipcMain.handle('window:set-edge-peek', (_e, open: boolean) => {
+    windowManager.setEdgePeek(open)
+  })
+
+  ipcMain.handle('edge:drag-start', () => {
+    windowManager.beginEdgePointerDrag()
+  })
+
+  ipcMain.on('edge:drag-move', (_e, dx: number, dy: number) => {
+    windowManager.moveEdgePointerDrag(dx, dy)
+  })
+
+  ipcMain.handle('edge:drag-end', (_e, dx: number, dy: number) => {
+    windowManager.endEdgePointerDrag(dx, dy)
   })
 
   ipcMain.handle('window:hide-main', () => {
