@@ -13,6 +13,9 @@ if (!gotLock) {
   app.quit()
 }
 
+app.setAppUserModelId('com.minote.lite.widget')
+app.setPath('userData', join(app.getPath('appData'), 'minote-lite'))
+
 let authManager: MiCloudAuthManager
 let apiClient: MiCloudApiClient
 let syncEngine: SyncEngine
@@ -138,6 +141,13 @@ app.whenReady().then(async () => {
   trayManager.init()
 
   await syncEngine.initialize()
+
+  if (app.isPackaged) {
+    app.setLoginItemSettings({
+      openAtLogin: syncEngine.getSettings().autoStart,
+      args: ['--autostart']
+    })
+  }
 
   powerMonitor.on('resume', () => {
     void syncEngine.syncNow()
