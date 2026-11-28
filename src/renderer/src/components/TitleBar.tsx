@@ -1,0 +1,222 @@
+import React from 'react'
+import {
+  Droplets,
+  Minus,
+  Monitor,
+  Moon,
+  PanelRightClose,
+  PanelRightOpen,
+  Pin,
+  RefreshCw,
+  Settings,
+  Sun,
+  X
+} from 'lucide-react'
+import { useAppStore } from '../store/useAppStore'
+import { ThemePreference } from '@shared/types'
+
+export const TitleBar: React.FC = () => {
+  const snapshot = useAppStore((s) => s.snapshot)
+  const showOpacityPopover = useAppStore((s) => s.showOpacityPopover)
+  const setShowOpacityPopover = useAppStore((s) => s.setShowOpacityPopover)
+  const showSettings = useAppStore((s) => s.showSettings)
+  const setShowSettings = useAppStore((s) => s.setShowSettings)
+  const updateSettings = useAppStore((s) => s.updateSettings)
+  const setMode = useAppStore((s) => s.setMode)
+  const syncNow = useAppStore((s) => s.syncNow)
+  const openLogin = useAppStore((s) => s.openLogin)
+
+  if (!snapshot) return null
+  const { settings, sync, auth, resolvedDark } = snapshot
+
+  const syncDotClass =
+    sync.status === 'syncing'
+      ? 'bg-mi-orange animate-ping'
+      : auth.needsVerify
+        ? 'bg-amber-500'
+        : auth.loggedIn
+          ? sync.status === 'offline' || sync.status === 'error'
+            ? 'bg-amber-500'
+            : 'bg-emerald-500'
+          : 'bg-slate-400'
+
+  const syncLabel =
+    sync.status === 'syncing'
+      ? '同步中'
+      : auth.needsVerify
+        ? '待安全验证'
+        : auth.loggedIn
+          ? sync.status === 'offline'
+            ? `离线(${sync.pendingCount})`
+            : sync.status === 'error'
+              ? '点击重试'
+              : '已同步'
+          : '未登录'
+
+  const btnHover = resolvedDark ? 'hover:bg-white/[0.08]' : 'hover:bg-black/[0.05]'
+
+  const handleSyncPillClick = (): void => {
+    if (!auth.loggedIn || auth.needsVerify) {
+      void openLogin()
+    } else {
+      void syncNow()
+    }
+  }
+
+  return (
+    <div
+      className="drag-region relative flex items-center justify-between px-3.5 pt-3 pb-2 shrink-0"
+      onDoubleClick={() => void setMode('mini', 'none')}
+    >
+      <div className="flex items-center gap-2 min-w-0">
+        <span className="w-2 h-2 rounded-full bg-mi-orange shrink-0" />
+        <span className="text-[13px] font-semibold tracking-tight truncate">小米云便签</span>
+        <button
+          onClick={handleSyncPillClick}
+          title={auth.loggedIn ? '点击立即与小米云同步' : '点击扫码登录或完成安全校验'}
+          className={`no-drag flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] transition cursor-pointer ${
+            resolvedDark ? 'bg-white/[0.06] hover:bg-white/[0.12]' : 'bg-black/[0.045] hover:bg-black/[0.08]'
+          }`}
+        >
+          <span className={`w-1.5 h-1.5 rounded-full ${syncDotClass}`} />
+          <span className="opacity-80">{syncLabel}</span>
+          {sync.status === 'syncing' && <RefreshCw className="w-2.5 h-2.5 animate-spin opacity-75" />}
+        </button>
+      </div>
+
+      <div className="no-drag flex items-center gap-0.5">
+        <button
+          onClick={() => void updateSettings({ pinned: !settings.pinned })}
+          title={settings.pinned ? '已开启窗口置顶 (点击取消)' : '开启窗口置顶 (Always on Top)'}
+          className={`p-1.5 rounded-lg transition cursor-pointer ${
+            settings.pinned ? 'bg-mi-orange/15 text-mi-orange' : `opacity-55 hover:opacity-100 ${btnHover}`
+          }`}
+        >
+          <Pin className="w-3.5 h-3.5" />
+        </button>
+
+        <button
+          onClick={() => setShowOpacityPopover(!showOpacityPopover)}
+          title="调节亚克力透光度与外观色彩"
+          className={`p-1.5 rounded-lg transition cursor-pointer ${
+            showOpacityPopover ? 'bg-mi-orange/15 text-mi-orange' : `opacity-55 hover:opacity-100 ${btnHover}`
+          }`}
+        >
+          <Droplets className="w-3.5 h-3.5" />
+        </button>
+
+        <button
+          onClick={() => setShowSettings(!showSettings)}
+          title="账号与插件设置"
+          className={`p-1.5 rounded-lg transition cursor-pointer ${
+            showSettings ? 'bg-mi-orange/15 text-mi-orange' : `opacity-55 hover:opacity-100 ${btnHover}`
+          }`}
+        >
+          <Settings className="w-3.5 h-3.5" />
+        </button>
+
+        <button
+          onClick={() => void setMode('mini', 'none')}
+          title="折叠为迷你悬浮胶囊"
+          className={`p-1.5 rounded-lg opacity-55 hover:opacity-100 transition cursor-pointer ${btnHover}`}
+        >
+          <Minus className="w-3.5 h-3.5" />
+        </button>
+
+        {settings.mode === 'edge' ? (
+          <button
+            onClick={() => void setMode('widget', 'none')}
+            title="取消贴边隐藏，恢复自由悬浮"
+            className="p-1.5 rounded-lg bg-mi-orange/15 text-mi-orange transition cursor-pointer"
+          >
+            <PanelRightOpen className="w-3.5 h-3.5" />
+          </button>
+        ) : (
+          <button
+            onClick={() => void setMode('edge', 'right')}
+            title="吸附至屏幕右侧自动隐藏"
+            className={`p-1.5 rounded-lg opacity-55 hover:opacity-100 transition cursor-pointer ${btnHover}`}
+          >
+            <PanelRightClose className="w-3.5 h-3.5" />
+          </button>
+        )}
+
+        <button
+          onClick={() => void window.minote.hideMainWindow()}
+          title={`隐藏至系统托盘 (${settings.shortcutToggleWidget} 呼出)`}
+          className={`p-1.5 rounded-lg opacity-55 hover:opacity-100 hover:text-red-500 transition cursor-pointer ${btnHover}`}
+        >
+          <X className="w-3.5 h-3.5" />
+        </button>
+      </div>
+
+      {/* 原生亚克力透光度与色彩悬浮面板 */}
+      {showOpacityPopover && (
+        <div
+          className={`no-drag animate-slide-up absolute right-3 top-11 z-40 w-64 rounded-2xl p-3.5 shadow-xl border backdrop-blur-2xl space-y-3 ${
+            resolvedDark
+              ? 'bg-[#1D2027]/95 border-white/10 text-slate-100'
+              : 'bg-[#F9FAFC]/95 border-black/[0.08] text-[#19191B]'
+          }`}
+        >
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-medium">亚克力磨砂浓度</span>
+              <span className="font-mono text-mi-orange font-semibold">{settings.opacity}%</span>
+            </div>
+            <input
+              type="range"
+              min={25}
+              max={100}
+              value={settings.opacity}
+              onChange={(e) => void updateSettings({ opacity: Number(e.target.value) })}
+              className="w-full accent-mi-orange cursor-pointer"
+            />
+            <div className="flex justify-between text-[10px] opacity-45">
+              <span>通透毛玻璃</span>
+              <span>温润实色</span>
+            </div>
+          </div>
+
+          <label className="flex items-center justify-between text-xs cursor-pointer pt-0.5">
+            <span className="opacity-80">移出窗口时加强通透感</span>
+            <input
+              type="checkbox"
+              checked={settings.smartHoverOpaque}
+              onChange={(e) => void updateSettings({ smartHoverOpaque: e.target.checked })}
+              className="accent-mi-orange rounded cursor-pointer"
+            />
+          </label>
+
+          <div className="pt-1.5 border-t border-current/10 space-y-1.5">
+            <span className="text-[11px] opacity-60 block">亚克力材质色调</span>
+            <div className="grid grid-cols-3 gap-1">
+              {(
+                [
+                  { key: 'system', label: '跟随', icon: Monitor },
+                  { key: 'light', label: '浅色', icon: Sun },
+                  { key: 'dark', label: '深色', icon: Moon }
+                ] as Array<{ key: ThemePreference; label: string; icon: any }>
+              ).map(({ key, label, icon: Icon }) => (
+                <button
+                  key={key}
+                  onClick={() => void updateSettings({ theme: key })}
+                  className={`flex items-center justify-center gap-1 py-1 rounded-lg text-xs font-medium transition cursor-pointer ${
+                    settings.theme === key
+                      ? 'bg-mi-orange text-white'
+                      : resolvedDark
+                        ? 'bg-white/[0.06] hover:bg-white/[0.12]'
+                        : 'bg-black/[0.05] hover:bg-black/[0.09]'
+                  }`}
+                >
+                  <Icon className="w-3 h-3" />
+                  <span>{label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

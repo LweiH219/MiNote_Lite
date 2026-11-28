@@ -1,0 +1,121 @@
+export type WindowMode = 'widget' | 'mini' | 'edge'
+export type DockSide = 'none' | 'left' | 'right' | 'top'
+export type ThemePreference = 'system' | 'light' | 'dark'
+
+export interface SubTodoItem {
+  content: string
+  isFinish: boolean
+}
+
+export interface TodoItem {
+  id: string
+  cloudId?: number
+  eTag?: number
+  syncId?: number
+  customSortId?: number
+  text: string
+  subTodos?: SubTodoItem[]
+  done: boolean
+  remindTime?: number
+  rawEntity?: Record<string, unknown>
+  tag?: string
+  dirty?: boolean
+  createdAt: number
+  updatedAt: number
+}
+
+export interface NoteFolder {
+  id: string
+  subject: string
+}
+
+export interface NoteItem {
+  id: string
+  cloudId?: string
+  cloudTag?: string
+  folderId: string
+  title: string
+  content: string
+  rawXml?: string
+  snippet: string
+  colorId: number
+  pinned?: boolean
+  hasRichMedia?: boolean
+  dirty?: boolean
+  deleted?: boolean
+  createdAt: number
+  updatedAt: number
+}
+
+export interface SyncStatus {
+  status: 'idle' | 'syncing' | 'synced' | 'offline' | 'error'
+  lastSyncAt: number | null
+  pendingCount: number
+  message?: string
+}
+
+export interface AuthState {
+  loggedIn: boolean
+  needsVerify?: boolean
+  userId: string | null
+  baseOrigin: string
+}
+
+export interface WidgetSettings {
+  pinned: boolean
+  opacity: number
+  smartHoverOpaque: boolean
+  theme: ThemePreference
+  autoEdgeSnap: boolean
+  autoStart: boolean
+  syncIntervalSec: number
+  shortcutToggleWidget: string
+  shortcutQuickCapture: string
+  mode: WindowMode
+  dockSide: DockSide
+}
+
+export interface AppSnapshot {
+  appVersion: string
+  todos: TodoItem[]
+  notes: NoteItem[]
+  folders: NoteFolder[]
+  auth: AuthState
+  sync: SyncStatus
+  settings: WidgetSettings
+  resolvedDark: boolean
+}
+
+export interface SaveNotePayload {
+  id?: string
+  title: string
+  content: string
+  folderId?: string
+  pinned?: boolean
+}
+
+export interface MiNoteBridgeAPI {
+  getSnapshot: () => Promise<AppSnapshot>
+  onStateChanged: (callback: (snapshot: AppSnapshot) => void) => () => void
+
+  addTodo: (text: string, tag?: string) => Promise<AppSnapshot>
+  toggleTodo: (id: string) => Promise<AppSnapshot>
+  updateTodo: (id: string, text: string) => Promise<AppSnapshot>
+  deleteTodo: (id: string) => Promise<AppSnapshot>
+  clearCompletedTodos: () => Promise<AppSnapshot>
+
+  saveNote: (payload: SaveNotePayload) => Promise<{ snapshot: AppSnapshot; saved: NoteItem }>
+  deleteNote: (id: string) => Promise<AppSnapshot>
+  togglePinNote: (id: string) => Promise<AppSnapshot>
+
+  openLogin: () => Promise<AppSnapshot>
+  logout: () => Promise<AppSnapshot>
+  syncNow: () => Promise<AppSnapshot>
+  openOfficialCloud: (noteId?: string) => Promise<void>
+
+  updateSettings: (partial: Partial<WidgetSettings>) => Promise<AppSnapshot>
+  setMode: (mode: WindowMode, dockSide?: DockSide) => Promise<AppSnapshot>
+  setInteractionLock: (locked: boolean) => Promise<void>
+  hideMainWindow: () => Promise<void>
+  hideQuickCapture: () => Promise<void>
+}
