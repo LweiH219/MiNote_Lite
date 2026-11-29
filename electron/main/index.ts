@@ -24,11 +24,17 @@ let quickCapture: QuickCaptureManager
 let trayManager: TrayManager
 
 function broadcastSnapshot(): void {
-  const snap = { ...syncEngine.getSnapshot(), edgeTucked: windowManager?.isEdgeTucked() ?? false }
-  for (const win of BrowserWindow.getAllWindows()) {
-    if (!win.isDestroyed()) {
-      win.webContents.send('state:changed', snap)
-    }
+  const snap = {
+    ...syncEngine.getSnapshot(),
+    edgeTucked: windowManager?.isEdgeTucked() ?? false
+  }
+  const mainWin = windowManager?.getMainWindow()
+  if (mainWin && !mainWin.isDestroyed()) {
+    mainWin.webContents.send('state:changed', snap)
+  }
+  const quickWin = quickCapture?.getWindow()
+  if (quickWin && !quickWin.isDestroyed() && quickWin.isVisible()) {
+    quickWin.webContents.send('state:changed', snap)
   }
 }
 
@@ -56,7 +62,7 @@ function registerIpcHandlers(): void {
   })
 
   ipcMain.handle('cloud:logout', () => syncEngine.logout())
-  ipcMain.handle('cloud:sync-now', () => syncEngine.syncNow())
+  ipcMain.handle('cloud:sync-now', () => syncEngine.syncNow({ silent: false }))
   ipcMain.handle('cloud:open-official', (_e, noteId?: string) => {
     authManager.openOfficialCloudWindow(noteId)
   })
@@ -136,7 +142,6 @@ app.whenReady().then(async () => {
 
   const startHidden = process.argv.includes('--autostart') && syncEngine.getSettings().mode === 'edge'
   windowManager.createMainWindow(startHidden)
-  quickCapture.initWindow()
   quickCapture.registerShortcuts()
   trayManager.init()
 
@@ -150,7 +155,7 @@ app.whenReady().then(async () => {
   }
 
   powerMonitor.on('resume', () => {
-    void syncEngine.syncNow()
+    void syncEngine.syncNow({ silent: true })
   })
 
   app.on('second-instance', () => {
@@ -160,6 +165,7 @@ app.whenReady().then(async () => {
 
 app.on('before-quit', () => {
   windowManager?.setQuitting(true)
+  syncEngine?.flushToDiskSync()
   windowManager?.dispose()
   quickCapture?.dispose()
   trayManager?.dispose()

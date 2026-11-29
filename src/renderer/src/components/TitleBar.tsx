@@ -38,7 +38,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onEdgeHeaderDragChange }) =>
 
   const syncDotClass =
     sync.status === 'syncing'
-      ? 'bg-mi-orange animate-ping'
+      ? 'bg-mi-orange'
       : auth.needsVerify
         ? 'bg-amber-500'
         : auth.loggedIn

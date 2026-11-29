@@ -264,7 +264,8 @@ export class WindowManager {
         preload: this.preloadPath,
         contextIsolation: true,
         nodeIntegration: false,
-        sandbox: false
+        sandbox: false,
+        spellcheck: false
       }
     })
 

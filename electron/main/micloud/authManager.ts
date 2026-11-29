@@ -28,9 +28,9 @@ export class MiCloudAuthManager {
 
   getSession(): Session {
     const ses = session.fromPartition(MICLOUD_PARTITION)
-    ses.setUserAgent(CHROME_USER_AGENT)
     if (!this.cookieListenerInstalled) {
       this.cookieListenerInstalled = true
+      ses.setUserAgent(CHROME_USER_AGENT)
       ses.cookies.on('changed', (_event, cookie, _cause, removed) => {
         if (removed) return
         // 将小米云下发的会话级关键 Cookie 转为 14 天持久化存储，防止重启应用丢失登录态或重复触发手机安全校验

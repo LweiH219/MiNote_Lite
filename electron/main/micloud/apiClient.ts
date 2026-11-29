@@ -38,22 +38,31 @@ export interface CloudTodoParsed {
 export class MiCloudApiClient {
   private bridgeWin: BrowserWindow | null = null
   private bridgeReadyPromise: Promise<'ready' | 'verify_needed' | 'failed'> | null = null
+  private bridgeIdleTimer: NodeJS.Timeout | null = null
 
   constructor(private authManager: MiCloudAuthManager) {}
 
+  private scheduleBridgeDestroy(delayMs = 2500): void {
+    if (this.bridgeIdleTimer) {
+      clearTimeout(this.bridgeIdleTimer)
+    }
+    this.bridgeIdleTimer = setTimeout(() => {
+      this.bridgeIdleTimer = null
+      this.destroyBridge()
+    }, delayMs)
+  }
+
   /**
-   * 唤醒隐藏的官方 H5 桥接窗口：
-   * 1) 利用持久化的 passToken 自动完成 SSO 换取最新 serviceToken / phToken
-   * 2) 检测是否被重定向到 account.xiaomi.com 二次手机验证页
-   * 3) 为开启了端到端密钥袋 (E2EE) 的账号提供官方解密环境
+   * 临时唤醒隐藏的官方 H5 桥接窗口完成 SSO 换票或密钥袋解密，用完自动销毁以释放渲染进程内存与 CPU
    */
-  async ensureBridgeReady(): Promise<'ready' | 'verify_needed' | 'failed'> {
+  async ensureBridgeReady(keepAliveMs = 2500): Promise<'ready' | 'verify_needed' | 'failed'> {
     const tokens = await this.authManager.getAuthTokens()
     if (!tokens.loggedIn) return 'failed'
 
     if (this.bridgeWin && !this.bridgeWin.isDestroyed()) {
       const currentUrl = this.bridgeWin.webContents.getURL()
       if (currentUrl.includes('i.mi.com/note') && !currentUrl.includes('account.xiaomi.com')) {
+        this.scheduleBridgeDestroy(keepAliveMs)
         return 'ready'
       }
     }
@@ -63,14 +72,17 @@ export class MiCloudApiClient {
     this.bridgeReadyPromise = new Promise<'ready' | 'verify_needed' | 'failed'>((resolve) => {
       if (!this.bridgeWin || this.bridgeWin.isDestroyed()) {
         this.bridgeWin = new BrowserWindow({
-          width: 900,
-          height: 640,
+          width: 800,
+          height: 560,
           show: false,
           skipTaskbar: true,
           webPreferences: {
             partition: MICLOUD_PARTITION,
             contextIsolation: true,
-            nodeIntegration: false
+            nodeIntegration: false,
+            backgroundThrottling: true,
+            images: false,
+            spellcheck: false
           }
         })
         this.bridgeWin.webContents.setUserAgent(CHROME_USER_AGENT)
@@ -88,8 +100,13 @@ export class MiCloudApiClient {
         if (result === 'ready') {
           this.authManager.setNeedsVerify(false)
           await this.authManager.persistExistingSessionCookies()
-        } else if (result === 'verify_needed') {
-          this.authManager.setNeedsVerify(true)
+          this.scheduleBridgeDestroy(keepAliveMs)
+        } else {
+          if (result === 'verify_needed') {
+            this.authManager.setNeedsVerify(true)
+          }
+          // 验证受阻或超时时立即销毁隐藏窗口，杜绝后台残留脚本空转耗电
+          this.destroyBridge()
         }
         resolve(result)
       }
@@ -144,6 +161,10 @@ export class MiCloudApiClient {
   }
 
   destroyBridge(): void {
+    if (this.bridgeIdleTimer) {
+      clearTimeout(this.bridgeIdleTimer)
+      this.bridgeIdleTimer = null
+    }
     if (this.bridgeWin && !this.bridgeWin.isDestroyed()) {
       this.bridgeWin.destroy()
     }
@@ -338,10 +359,10 @@ export class MiCloudApiClient {
       if (syncToken === undefined) break
     }
 
-    // 若发现账号启用了端到端密钥袋加密 (encryptInfo)，通过官方 H5 桥接窗口直接调用内置解密方法
+    // 若发现账号启用了端到端密钥袋加密 (encryptInfo)，通过官方 H5 桥接窗口直接调用内置解密方法并在完成后立即回收窗口
     const hasEncrypted = allRawRecords.some((r) => Boolean(r?.contentJson?.entity?.encryptInfo))
     if (hasEncrypted) {
-      const bridgeState = await this.ensureBridgeReady()
+      const bridgeState = await this.ensureBridgeReady(5000)
       if (bridgeState === 'ready' && this.bridgeWin && !this.bridgeWin.isDestroyed()) {
         try {
           const decryptedRes = await this.bridgeWin.webContents.executeJavaScript(
@@ -353,6 +374,8 @@ export class MiCloudApiClient {
           }
         } catch {
           // fallback to raw
+        } finally {
+          this.scheduleBridgeDestroy(1000)
         }
       }
     }

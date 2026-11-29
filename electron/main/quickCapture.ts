@@ -2,8 +2,11 @@ import { BrowserWindow, globalShortcut, screen } from 'electron'
 import { SyncEngine } from './micloud/syncEngine'
 import { isWin11AcrylicSupported, WindowManager } from './windowManager'
 
+const QUICK_WIN_IDLE_DISPOSE_MS = 180_000
+
 export class QuickCaptureManager {
   private quickWin: BrowserWindow | null = null
+  private idleDisposeTimer: NodeJS.Timeout | null = null
   private registeredToggle = ''
   private registeredQuick = ''
 
@@ -14,7 +17,30 @@ export class QuickCaptureManager {
     private rendererEntry: { url?: string; file?: string }
   ) {}
 
-  initWindow(): void {
+  private clearIdleTimer(): void {
+    if (this.idleDisposeTimer) {
+      clearTimeout(this.idleDisposeTimer)
+      this.idleDisposeTimer = null
+    }
+  }
+
+  private scheduleIdleDispose(): void {
+    this.clearIdleTimer()
+    this.idleDisposeTimer = setTimeout(() => {
+      this.idleDisposeTimer = null
+      if (this.quickWin && !this.quickWin.isDestroyed() && !this.quickWin.isVisible()) {
+        this.quickWin.destroy()
+        this.quickWin = null
+      }
+    }, QUICK_WIN_IDLE_DISPOSE_MS)
+  }
+
+  private ensureWindow(onReadyToShow: () => void): void {
+    if (this.quickWin && !this.quickWin.isDestroyed()) {
+      onReadyToShow()
+      return
+    }
+
     const useNativeAcrylic = isWin11AcrylicSupported()
     this.quickWin = new BrowserWindow({
       width: 472,
@@ -34,7 +60,9 @@ export class QuickCaptureManager {
         preload: this.preloadPath,
         contextIsolation: true,
         nodeIntegration: false,
-        sandbox: false
+        sandbox: false,
+        backgroundThrottling: true,
+        spellcheck: false
       }
     })
 
@@ -42,8 +70,16 @@ export class QuickCaptureManager {
 
     this.quickWin.on('blur', () => {
       if (this.quickWin && this.quickWin.isVisible()) {
-        this.quickWin.hide()
+        this.hide()
       }
+    })
+
+    this.quickWin.on('closed', () => {
+      this.quickWin = null
+    })
+
+    this.quickWin.once('ready-to-show', () => {
+      onReadyToShow()
     })
 
     if (this.rendererEntry.url) {
@@ -58,16 +94,12 @@ export class QuickCaptureManager {
   }
 
   toggleQuickCapture(): void {
-    if (!this.quickWin || this.quickWin.isDestroyed()) {
-      this.initWindow()
-    }
-    if (!this.quickWin) return
-
-    if (this.quickWin.isVisible()) {
-      this.quickWin.hide()
+    if (this.quickWin && !this.quickWin.isDestroyed() && this.quickWin.isVisible()) {
+      this.hide()
       return
     }
 
+    this.clearIdleTimer()
     const cursor = screen.getCursorScreenPoint()
     const display = screen.getDisplayNearestPoint(cursor)
     const wa = display.workArea
@@ -76,15 +108,19 @@ export class QuickCaptureManager {
     const x = Math.round(wa.x + (wa.width - width) / 2)
     const y = Math.round(wa.y + wa.height * 0.22)
 
-    this.quickWin.setBounds({ x, y, width, height })
-    this.quickWin.show()
-    this.quickWin.focus()
-    this.quickWin.webContents.send('quick:focus')
+    this.ensureWindow(() => {
+      if (!this.quickWin || this.quickWin.isDestroyed()) return
+      this.quickWin.setBounds({ x, y, width, height })
+      this.quickWin.show()
+      this.quickWin.focus()
+      this.quickWin.webContents.send('quick:focus')
+    })
   }
 
   hide(): void {
     if (this.quickWin && !this.quickWin.isDestroyed()) {
       this.quickWin.hide()
+      this.scheduleIdleDispose()
     }
   }
 
@@ -126,6 +162,7 @@ export class QuickCaptureManager {
   }
 
   dispose(): void {
+    this.clearIdleTimer()
     globalShortcut.unregisterAll()
     if (this.quickWin && !this.quickWin.isDestroyed()) {
       this.quickWin.destroy()

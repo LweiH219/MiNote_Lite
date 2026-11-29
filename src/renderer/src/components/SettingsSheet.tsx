@@ -1,6 +1,17 @@
-import React from 'react'
-import { ArrowLeft, Cloud, ExternalLink, LogOut, RefreshCw, ShieldCheck } from 'lucide-react'
+import React, { useState } from 'react'
+import {
+  ArrowLeft,
+  ChevronDown,
+  ChevronRight,
+  Cloud,
+  ExternalLink,
+  Info,
+  LogOut,
+  RefreshCw,
+  ShieldCheck
+} from 'lucide-react'
 import { useAppStore } from '../store/useAppStore'
+import { CHANGELOG_ENTRIES } from '../constants/changelog'
 
 export const SettingsSheet: React.FC = () => {
   const snapshot = useAppStore((s) => s.snapshot)
@@ -13,6 +24,8 @@ export const SettingsSheet: React.FC = () => {
   const openOfficialCloud = useAppStore((s) => s.openOfficialCloud)
   const updateSettings = useAppStore((s) => s.updateSettings)
 
+  const [showChangelog, setShowChangelog] = useState(true)
+
   if (!snapshot || !showSettings) return null
   const { appVersion, auth, sync, settings, resolvedDark } = snapshot
 
@@ -23,7 +36,7 @@ export const SettingsSheet: React.FC = () => {
   return (
     <div
       className={`no-drag animate-slide-up absolute inset-0 z-30 flex flex-col p-3.5 backdrop-blur-2xl ${
-        resolvedDark ? 'bg-[#191B22]/92 text-slate-100' : 'bg-[#F8F9FB]/92 text-[#19191B]'
+        resolvedDark ? 'bg-[#191B22]/94 text-slate-100' : 'bg-[#F8F9FB]/94 text-[#19191B]'
       }`}
     >
       <div className="flex items-center justify-between pb-2.5 border-b border-current/10 shrink-0">
@@ -34,10 +47,11 @@ export const SettingsSheet: React.FC = () => {
           <ArrowLeft className="w-3.5 h-3.5" />
           <span>返回挂件</span>
         </button>
-        <span className="text-xs font-semibold">小米云同步与桌面设置</span>
+        <span className="text-xs font-semibold">同步与桌面设置</span>
       </div>
 
-      <div className="flex-1 overflow-y-auto hyper-scroll pt-3 space-y-3 pr-0.5 text-xs">
+      <div className="flex-1 overflow-y-auto hyper-scroll pt-3 pb-2 space-y-3 pr-0.5 text-xs">
+        {/* 小米账号同步卡片 */}
         <div className={`p-3 rounded-2xl border space-y-2.5 ${cardBg}`}>
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -111,6 +125,7 @@ export const SettingsSheet: React.FC = () => {
           )}
         </div>
 
+        {/* 桌面插件交互配置 */}
         <div className={`p-3 rounded-2xl border space-y-2.5 ${cardBg}`}>
           <div className="font-semibold opacity-90">桌面插件交互</div>
 
@@ -125,7 +140,7 @@ export const SettingsSheet: React.FC = () => {
           </label>
 
           <label className="flex items-center justify-between cursor-pointer">
-            <span>拖拽至屏幕左/右/上边缘自动隐藏</span>
+            <span>拖拽至屏幕外边缘自动隐藏</span>
             <input
               type="checkbox"
               checked={settings.autoEdgeSnap}
@@ -135,7 +150,7 @@ export const SettingsSheet: React.FC = () => {
           </label>
 
           <label className="flex items-center justify-between cursor-pointer">
-            <span>开机自动启动并静默常驻托盘</span>
+            <span>开机自动启动并常驻系统托盘</span>
             <input
               type="checkbox"
               checked={settings.autoStart}
@@ -154,13 +169,14 @@ export const SettingsSheet: React.FC = () => {
               }`}
             >
               <option value={30}>每 30 秒</option>
-              <option value={45}>每 45 秒</option>
+              <option value={60}>每 1 分钟</option>
               <option value={120}>每 2 分钟</option>
               <option value={300}>每 5 分钟</option>
             </select>
           </div>
         </div>
 
+        {/* 全局热键配置 */}
         <div className={`p-3 rounded-2xl border space-y-2 ${cardBg}`}>
           <div className="font-semibold opacity-90">全局热键</div>
           <div className="flex items-center justify-between">
@@ -183,8 +199,60 @@ export const SettingsSheet: React.FC = () => {
           </div>
         </div>
 
-        <div className="pt-1 pb-2 text-center text-[11px] opacity-45 font-mono">
-          MiNote Lite v{appVersion}
+        {/* 关于软件与更新日志 */}
+        <div className={`p-3 rounded-2xl border space-y-2.5 ${cardBg}`}>
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1.5 font-semibold opacity-90">
+              <Info className="w-3.5 h-3.5 text-mi-orange" />
+              <span>关于软件</span>
+            </div>
+            <span className="px-2 py-0.5 rounded-full bg-mi-orange/15 text-mi-orange font-mono text-[11px] font-semibold">
+              v{appVersion}
+            </span>
+          </div>
+
+          <div className="text-[11px] opacity-70 leading-relaxed space-y-0.5">
+            <div className="font-medium opacity-95">小米云便签桌面端 · MiNote Lite</div>
+            <div>轻量级小米云待办与笔记多端同步挂件 · Windows 11 原生亚克力材质</div>
+          </div>
+
+          <div className="pt-1.5 border-t border-current/10">
+            <button
+              onClick={() => setShowChangelog(!showChangelog)}
+              className="w-full flex items-center justify-between text-[11px] font-medium opacity-80 hover:opacity-100 transition cursor-pointer"
+            >
+              <span>更新日志</span>
+              {showChangelog ? (
+                <ChevronDown className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5" />
+              )}
+            </button>
+
+            {showChangelog && (
+              <div className="mt-2 space-y-2.5 pl-2 border-l border-mi-orange/30">
+                {CHANGELOG_ENTRIES.map((item, idx) => (
+                  <div key={item.version} className="space-y-1">
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={`font-mono text-[11px] font-semibold ${
+                          idx === 0 ? 'text-mi-orange' : 'opacity-85'
+                        }`}
+                      >
+                        v{item.version}
+                      </span>
+                      <span className="text-[10px] opacity-45">{item.date}</span>
+                    </div>
+                    <ul className="space-y-0.5 text-[11px] opacity-70 leading-snug">
+                      {item.highlights.map((line, i) => (
+                        <li key={i}>• {line}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>
