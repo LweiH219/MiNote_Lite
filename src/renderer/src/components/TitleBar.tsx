@@ -150,12 +150,19 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onEdgeHeaderDragChange }) =>
 
         <button
           onClick={() => setShowSettings(!showSettings)}
-          title="账号与插件设置"
-          className={`p-1.5 rounded-lg transition cursor-pointer ${
+          title={
+            snapshot.update?.hasUpdate
+              ? `账号与插件设置（发现新版本 v${snapshot.update.latestVersion}）`
+              : '账号与插件设置'
+          }
+          className={`relative p-1.5 rounded-lg transition cursor-pointer ${
             showSettings ? 'bg-mi-orange/15 text-mi-orange' : `opacity-55 hover:opacity-100 ${btnHover}`
           }`}
         >
           <Settings className="w-3.5 h-3.5" />
+          {snapshot.update?.hasUpdate && (
+            <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-mi-orange ring-2 ring-current/10" />
+          )}
         </button>
 
         <button

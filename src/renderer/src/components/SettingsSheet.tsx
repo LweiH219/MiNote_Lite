@@ -1,15 +1,22 @@
 import React, { useState } from 'react'
 import {
   ArrowLeft,
+  Bug,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Cloud,
+  Download,
   ExternalLink,
   Info,
   LogOut,
   RefreshCw,
-  ShieldCheck
+  Scale,
+  ShieldCheck,
+  Sparkles,
+  User
 } from 'lucide-react'
+import { PROJECT_META } from '@shared/projectMeta'
 import { useAppStore } from '../store/useAppStore'
 import { CHANGELOG_ENTRIES } from '../constants/changelog'
 
@@ -22,16 +29,26 @@ export const SettingsSheet: React.FC = () => {
   const logout = useAppStore((s) => s.logout)
   const syncNow = useAppStore((s) => s.syncNow)
   const openOfficialCloud = useAppStore((s) => s.openOfficialCloud)
+  const checkForUpdates = useAppStore((s) => s.checkForUpdates)
+  const openExternalUrl = useAppStore((s) => s.openExternalUrl)
   const updateSettings = useAppStore((s) => s.updateSettings)
 
   const [showChangelog, setShowChangelog] = useState(true)
+  const [hasManualChecked, setHasManualChecked] = useState(false)
 
   if (!snapshot || !showSettings) return null
-  const { appVersion, auth, sync, settings, resolvedDark } = snapshot
+  const { appVersion, auth, sync, settings, resolvedDark, update } = snapshot
 
   const cardBg = resolvedDark
     ? 'bg-white/[0.045] border-white/[0.06]'
     : 'bg-white/65 border-black/[0.05]'
+
+  const isCheckingUpdate = update?.status === 'checking'
+
+  const handleManualCheckUpdate = async (): Promise<void> => {
+    setHasManualChecked(true)
+    await checkForUpdates()
+  }
 
   return (
     <div
@@ -199,23 +216,145 @@ export const SettingsSheet: React.FC = () => {
           </div>
         </div>
 
-        {/* 关于软件与更新日志 */}
+        {/* 关于软件、版本更新检测与开源信息 */}
         <div className={`p-3 rounded-2xl border space-y-2.5 ${cardBg}`}>
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 font-semibold opacity-90">
               <Info className="w-3.5 h-3.5 text-mi-orange" />
               <span>关于软件</span>
+              <span className="px-1.5 py-0.5 rounded-md bg-mi-orange/15 text-mi-orange font-mono text-[10px] font-semibold">
+                v{appVersion}
+              </span>
             </div>
-            <span className="px-2 py-0.5 rounded-full bg-mi-orange/15 text-mi-orange font-mono text-[11px] font-semibold">
-              v{appVersion}
-            </span>
+
+            <button
+              type="button"
+              disabled={isCheckingUpdate}
+              onClick={() => void handleManualCheckUpdate()}
+              className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium border transition cursor-pointer disabled:opacity-60 ${
+                update?.hasUpdate
+                  ? 'border-mi-orange/40 bg-mi-orange/15 text-mi-orange'
+                  : 'border-current/15 hover:bg-current/5 opacity-85 hover:opacity-100'
+              }`}
+            >
+              <RefreshCw className={`w-3 h-3 ${isCheckingUpdate ? 'animate-spin' : ''}`} />
+              <span>{isCheckingUpdate ? '正在检查...' : '检查更新'}</span>
+            </button>
           </div>
 
-          <div className="text-[11px] opacity-70 leading-relaxed space-y-0.5">
-            <div className="font-medium opacity-95">小米云便签桌面端 · MiNote Lite</div>
-            <div>轻量级小米云待办与笔记多端同步挂件 · Windows 11 原生亚克力材质</div>
+          {/* 版本更新检测结果提示条 */}
+          {update?.hasUpdate && update.latestVersion && (
+            <div className="p-2.5 rounded-xl bg-mi-orange/12 border border-mi-orange/30 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-mi-orange font-semibold text-[11px]">
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                  <span>发现新版本 v{update.latestVersion}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void openExternalUrl(update.downloadUrl || update.releaseUrl)}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-mi-orange hover:bg-mi-orangeHover text-white text-[11px] font-medium transition cursor-pointer shrink-0"
+                >
+                  <Download className="w-3 h-3" />
+                  <span>前往下载</span>
+                </button>
+              </div>
+              <div className="text-[10px] opacity-75 leading-snug">
+                GitHub Releases 已发布新版本安装包，点击「前往下载」即可获取最新安装向导或便携版。
+              </div>
+            </div>
+          )}
+
+          {hasManualChecked && update?.status === 'up-to-date' && (
+            <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-emerald-600 dark:text-emerald-400 text-[11px]">
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+              <span>当前已是最新版本（v{appVersion}）</span>
+            </div>
+          )}
+
+          {hasManualChecked && update?.status === 'error' && (
+            <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-600 dark:text-amber-400 text-[11px]">
+              <span className="truncate">连接 GitHub 受限，可手动查看发布页</span>
+              <button
+                type="button"
+                onClick={() => void openExternalUrl(PROJECT_META.releasesUrl)}
+                className="underline shrink-0 cursor-pointer"
+              >
+                打开网页
+              </button>
+            </div>
+          )}
+
+          <div className="text-[11px] opacity-75 leading-relaxed space-y-1.5">
+            <div className="font-medium opacity-95">
+              {PROJECT_META.displayName} · {PROJECT_META.name}
+            </div>
+
+            <div className="flex items-center justify-between pt-0.5">
+              <span className="flex items-center gap-1 opacity-75">
+                <User className="w-3 h-3 text-mi-orange" />
+                <span>软件作者</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => void openExternalUrl(PROJECT_META.authorUrl)}
+                className="font-medium hover:text-mi-orange transition flex items-center gap-1 cursor-pointer"
+              >
+                <span>{PROJECT_META.author}</span>
+                <span className="opacity-55 font-mono text-[10px]">@{PROJECT_META.authorHandle}</span>
+                <ExternalLink className="w-2.5 h-2.5 opacity-60" />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-1 opacity-75">
+                <Scale className="w-3 h-3 text-mi-orange" />
+                <span>开源协议</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => void openExternalUrl(PROJECT_META.licenseUrl)}
+                className="font-mono text-[11px] hover:text-mi-orange transition flex items-center gap-1 cursor-pointer"
+              >
+                <span>{PROJECT_META.license}</span>
+                <ExternalLink className="w-2.5 h-2.5 opacity-60" />
+              </button>
+            </div>
           </div>
 
+          {/* GitHub 开源仓库快捷入口 */}
+          <div className="grid grid-cols-3 gap-1.5 pt-0.5">
+            <button
+              type="button"
+              onClick={() => void openExternalUrl(PROJECT_META.repoUrl)}
+              className="flex items-center justify-center gap-1 py-1.5 rounded-xl border border-current/15 hover:border-mi-orange/50 hover:text-mi-orange transition text-[11px] cursor-pointer"
+            >
+              <ExternalLink className="w-3 h-3" />
+              <span>GitHub 仓库</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void openExternalUrl(PROJECT_META.releasesUrl)}
+              className="flex items-center justify-center gap-1 py-1.5 rounded-xl border border-current/15 hover:border-mi-orange/50 hover:text-mi-orange transition text-[11px] cursor-pointer"
+            >
+              <Download className="w-3 h-3" />
+              <span>版本发布</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void openExternalUrl(PROJECT_META.issuesUrl)}
+              className="flex items-center justify-center gap-1 py-1.5 rounded-xl border border-current/15 hover:border-mi-orange/50 hover:text-mi-orange transition text-[11px] cursor-pointer"
+            >
+              <Bug className="w-3 h-3" />
+              <span>反馈建议</span>
+            </button>
+          </div>
+
+          <div className="text-[10px] opacity-50 leading-normal">
+            第三方开源软件（MIT 协议），与小米官方无隶属关系；账号数据仅保存在本地并直连小米云官方接口。
+          </div>
+
+          {/* 更新日志折叠面板 */}
           <div className="pt-1.5 border-t border-current/10">
             <button
               onClick={() => setShowChangelog(!showChangelog)}

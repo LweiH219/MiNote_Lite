@@ -1,0 +1,75 @@
+name: Release Windows App
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build & Publish Windows Release
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build Production Bundle
+        run: npm run build
+
+      - name: Package Windows NSIS & Portable Executables
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder --win nsis portable --publish never
+
+      - name: Generate Release Notes from Changelog
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("fs");
+            const tag = process.env.GITHUB_REF_NAME || "";
+            const ver = tag.replace(/^v/, "");
+            const raw = fs.readFileSync("src/renderer/src/constants/changelog.ts", "utf8");
+            const blockRe = new RegExp("version:\\s*[\x27\"]" + ver.replace(/\./g, "\\.") + "[\x27\"][\\s\\S]*?highlights:\\s*\\[([\\s\\S]*?)\\]");
+            const m = raw.match(blockRe);
+            let bullets = "";
+            if (m) {
+              const items = [...m[1].matchAll(/[\x27\"]([^\x27\"]+)[\x27\"]/g)].map(x => "- " + x[1]);
+              if (items.length) bullets = "### 本次更新内容\n\n" + items.join("\n") + "\n\n";
+            }
+            const notes = bullets +
+              "### 安装包说明\n\n" +
+              "- **`MiNote-Lite-Setup-" + ver + ".exe`**：Windows 中文安装向导版（推荐，支持自定义安装路径、开机自启与桌面快捷方式）\n" +
+              "- **`MiNote-Lite-Portable-" + ver + ".exe`**：单文件免安装绿色便携版\n";
+            fs.writeFileSync("release-notes.md", notes, "utf8");
+          '
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: MiNote Lite ${{ github.ref_name }}
+          body_path: release-notes.md
+          generate_release_notes: true
+          draft: false
+          prerelease: false
+          files: |
+            release/MiNote-Lite-Setup-*.exe
+            release/MiNote-Lite-Portable-*.exe

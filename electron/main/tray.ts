@@ -1,8 +1,10 @@
 import { app, Menu, nativeImage, Tray } from 'electron'
 import { deflateSync } from 'zlib'
+import { PROJECT_META } from '@shared/projectMeta'
 import { SyncEngine } from './micloud/syncEngine'
 import { WindowManager } from './windowManager'
 import { QuickCaptureManager } from './quickCapture'
+import { UpdateChecker } from './updateChecker'
 
 /**
  * 纯内存生成高清 32x32 澎湃橙圆角托盘 PNG 图标，零外部图片路径依赖
@@ -104,7 +106,9 @@ export class TrayManager {
     private syncEngine: SyncEngine,
     private windowManager: WindowManager,
     private quickCapture: QuickCaptureManager,
-    private onOpenOfficialCloud: () => void
+    private updateChecker: UpdateChecker,
+    private onOpenOfficialCloud: () => void,
+    private onOpenExternalUrl: (url: string) => void
   ) {}
 
   init(): void {
@@ -186,6 +190,27 @@ export class TrayManager {
         label: '打开小米云原版网页视图',
         click: () => {
           this.onOpenOfficialCloud()
+        }
+      },
+      { type: 'separator' },
+      {
+        label: this.updateChecker.getState().hasUpdate
+          ? `发现新版本 v${this.updateChecker.getState().latestVersion} (点击下载)`
+          : '检查版本更新...',
+        click: () => {
+          const updateState = this.updateChecker.getState()
+          if (updateState.hasUpdate) {
+            this.onOpenExternalUrl(updateState.downloadUrl || updateState.releaseUrl)
+          } else {
+            this.windowManager.showMain()
+            void this.updateChecker.check({ silent: false })
+          }
+        }
+      },
+      {
+        label: `GitHub 开源主页 (${PROJECT_META.author})`,
+        click: () => {
+          this.onOpenExternalUrl(PROJECT_META.repoUrl)
         }
       },
       { type: 'separator' },

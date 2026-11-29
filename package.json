@@ -1,10 +1,33 @@
 {
   "name": "minote-lite",
-  "version": "1.5.0",
-  "description": "小米云服务笔记与待办极简桌面插件",
+  "version": "1.6.0",
+  "description": "轻量级小米云服务待办与笔记桌面挂件（Windows 11 原生亚克力材质）",
   "main": "./out/main/index.js",
-  "author": "MiNote Lite",
+  "author": {
+    "name": "桅航",
+    "url": "https://github.com/LweiH219"
+  },
   "license": "MIT",
+  "homepage": "https://github.com/LweiH219/MiNote_Lite#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LweiH219/MiNote_Lite.git"
+  },
+  "bugs": {
+    "url": "https://github.com/LweiH219/MiNote_Lite/issues"
+  },
+  "keywords": [
+    "xiaomi",
+    "minote",
+    "xiaomi-cloud",
+    "todo",
+    "notes",
+    "hyperos",
+    "windows-11",
+    "acrylic",
+    "desktop-widget",
+    "electron"
+  ],
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
@@ -35,8 +58,15 @@
   "build": {
     "appId": "com.minote.lite.widget",
     "productName": "MiNote Lite",
-    "copyright": "Copyright © 2026 MiNote Lite",
+    "copyright": "Copyright © 2026 桅航 (LweiH219)",
     "asar": true,
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "LweiH219",
+        "repo": "MiNote_Lite"
+      }
+    ],
     "directories": {
       "buildResources": "build",
       "output": "release"

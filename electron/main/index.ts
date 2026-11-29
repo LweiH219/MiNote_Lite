@@ -1,7 +1,8 @@
-import { app, ipcMain, powerMonitor } from 'electron'
+import { app, ipcMain, powerMonitor, shell } from 'electron'
 import { join } from 'path'
 import {
   AddTodoPayload,
+  AppSnapshot,
   DockSide,
   SaveNotePayload,
   TodoReminderInput,
@@ -14,6 +15,7 @@ import { SyncEngine } from './micloud/syncEngine'
 import { WindowManager } from './windowManager'
 import { QuickCaptureManager } from './quickCapture'
 import { TrayManager } from './tray'
+import { UpdateChecker } from './updateChecker'
 
 const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) {
@@ -29,12 +31,30 @@ let syncEngine: SyncEngine
 let windowManager: WindowManager
 let quickCapture: QuickCaptureManager
 let trayManager: TrayManager
+let updateChecker: UpdateChecker
+let startupUpdateTimer: NodeJS.Timeout | null = null
+
+function openSafeHttpsUrl(rawUrl: string): void {
+  try {
+    const parsed = new URL(rawUrl)
+    if (parsed.protocol === 'https:') {
+      void shell.openExternal(parsed.toString())
+    }
+  } catch {
+    // ignore malformed URLs
+  }
+}
+
+function buildSnapshot(): AppSnapshot {
+  return {
+    ...syncEngine.getSnapshot(),
+    edgeTucked: windowManager?.isEdgeTucked() ?? false,
+    update: updateChecker?.getState()
+  }
+}
 
 function broadcastSnapshot(): void {
-  const snap = {
-    ...syncEngine.getSnapshot(),
-    edgeTucked: windowManager?.isEdgeTucked() ?? false
-  }
+  const snap = buildSnapshot()
   const mainWin = windowManager?.getMainWindow()
   if (mainWin && !mainWin.isDestroyed()) {
     mainWin.webContents.send('state:changed', snap)
@@ -46,10 +66,11 @@ function broadcastSnapshot(): void {
 }
 
 function registerIpcHandlers(): void {
-  ipcMain.handle('app:get-snapshot', () => ({
-    ...syncEngine.getSnapshot(),
-    edgeTucked: windowManager?.isEdgeTucked() ?? false
-  }))
+  ipcMain.handle('app:get-snapshot', () => buildSnapshot())
+  ipcMain.handle('app:check-update', () => updateChecker.check({ silent: false }))
+  ipcMain.handle('app:open-external', (_e, url: string) => {
+    openSafeHttpsUrl(url)
+  })
 
   ipcMain.handle('todo:add', (_e, payload: string | AddTodoPayload, tag?: string) =>
     syncEngine.addTodo(payload, tag)
@@ -153,17 +174,31 @@ app.whenReady().then(async () => {
 
   authManager = new MiCloudAuthManager()
   apiClient = new MiCloudApiClient(authManager)
+  updateChecker = new UpdateChecker()
   syncEngine = new SyncEngine(authManager, apiClient, () => {
     windowManager?.showMain()
   })
 
   windowManager = new WindowManager(syncEngine, preloadPath, rendererEntry)
   quickCapture = new QuickCaptureManager(syncEngine, windowManager, preloadPath, rendererEntry)
-  trayManager = new TrayManager(syncEngine, windowManager, quickCapture, () => {
-    authManager.openOfficialCloudWindow()
-  })
+  trayManager = new TrayManager(
+    syncEngine,
+    windowManager,
+    quickCapture,
+    updateChecker,
+    () => {
+      authManager.openOfficialCloudWindow()
+    },
+    (url) => {
+      openSafeHttpsUrl(url)
+    }
+  )
 
   syncEngine.onChange(() => broadcastSnapshot())
+  updateChecker.onChange(() => {
+    broadcastSnapshot()
+    trayManager?.rebuildMenu()
+  })
   registerIpcHandlers()
 
   const startHidden = process.argv.includes('--autostart') && syncEngine.getSettings().mode === 'edge'
@@ -172,6 +207,11 @@ app.whenReady().then(async () => {
   trayManager.init()
 
   await syncEngine.initialize()
+
+  startupUpdateTimer = setTimeout(() => {
+    startupUpdateTimer = null
+    void updateChecker.check({ silent: true })
+  }, 8000)
 
   if (app.isPackaged) {
     app.setLoginItemSettings({
@@ -190,6 +230,10 @@ app.whenReady().then(async () => {
 })
 
 app.on('before-quit', () => {
+  if (startupUpdateTimer) {
+    clearTimeout(startupUpdateTimer)
+    startupUpdateTimer = null
+  }
   windowManager?.setQuitting(true)
   syncEngine?.flushToDiskSync()
   windowManager?.dispose()

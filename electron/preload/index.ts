@@ -65,6 +65,8 @@ const api: MiNoteBridgeAPI & { onQuickFocus: (cb: () => void) => () => void } = 
   logout: () => ipcRenderer.invoke('cloud:logout'),
   syncNow: () => ipcRenderer.invoke('cloud:sync-now'),
   openOfficialCloud: (noteId?: string) => ipcRenderer.invoke('cloud:open-official', noteId),
+  checkForUpdates: () => ipcRenderer.invoke('app:check-update'),
+  openExternalUrl: (url: string) => ipcRenderer.invoke('app:open-external', url),
 
   updateSettings: (partial: Partial<WidgetSettings>) =>
     ipcRenderer.invoke('settings:update', partial),

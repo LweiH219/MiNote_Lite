@@ -6,6 +6,14 @@ export interface ReleaseLogEntry {
 
 export const CHANGELOG_ENTRIES: ReleaseLogEntry[] = [
   {
+    version: '1.6.0',
+    date: '2026-11-29',
+    highlights: [
+      '新增 GitHub 在线版本更新检测与新版本红点提示，支持一键跳转下载',
+      '完善「关于软件」面板：补充作者（桅航）、MIT 开源协议声明与开源仓库入口'
+    ]
+  },
+  {
     version: '1.5.0',
     date: '2026-11-29',
     highlights: [
