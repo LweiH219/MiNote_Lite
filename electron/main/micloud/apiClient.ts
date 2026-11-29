@@ -350,7 +350,11 @@ export class MiCloudApiClient {
     }
   }
 
-  async fetchTodoRecords(): Promise<{ items: CloudTodoParsed[]; orders: string[] }> {
+  async fetchTodoRecords(): Promise<{
+    items: CloudTodoParsed[]
+    orders: string[]
+    sortETag: string
+  }> {
     const allRawRecords: any[] = []
     let syncToken: any = undefined
     let hasMore = true
@@ -395,13 +399,16 @@ export class MiCloudApiClient {
 
     // 拉取排序记录 (id = 0)
     let orders: string[] = []
+    let sortETag = ''
     try {
       const sortResp = await this.requestJson<any>(`/todo/v1/user/records/0?ts=${Date.now()}`)
       const sortPayload = sortResp?.data !== undefined ? sortResp.data : sortResp
-      const rawOrders = sortPayload?.record?.contentJson?.sort?.orders
+      const sortRecord = sortPayload?.record?.contentJson?.sort
+      const rawOrders = sortRecord?.orders
       if (Array.isArray(rawOrders)) {
         orders = rawOrders.map((x: any) => String(x ?? '').trim()).filter(Boolean)
       }
+      sortETag = String(sortRecord?.eTag ?? '')
     } catch {
       // 部分新账号尚未生成 sort=0 记录，忽略即可
     }
@@ -412,7 +419,27 @@ export class MiCloudApiClient {
       if (parsed) parsedItems.push(parsed)
     }
 
-    return { items: parsedItems, orders }
+    return { items: parsedItems, orders, sortETag }
+  }
+
+  async updateTodoOrders(orders: string[], sortETag: string): Promise<void> {
+    const record = {
+      type: 'sort',
+      id: 0,
+      eTag: 0,
+      contentJson: {
+        eTag: sortETag,
+        orders
+      }
+    }
+
+    await this.requestJson('/todo/v1/user/records/0/update', {
+      method: 'POST',
+      form: {
+        previousETag: '0',
+        record: JSON.stringify(record)
+      }
+    })
   }
 
   async createTodoRecord(params: {

@@ -22,6 +22,7 @@ interface PersistedData {
   todos: TodoItem[]
   deletedCloudTodos: Array<{ cloudId: string; eTag: string }>
   todoOrders: string[]
+  todoOrderDirty: boolean
   notes: NoteItem[]
   deletedCloudNotes: Array<{ cloudId: string; cloudTag: string }>
   folders: NoteFolder[]
@@ -138,6 +139,7 @@ export class SyncEngine {
   private diskSaveTimer: NodeJS.Timeout | null = null
   private firedReminderKeys = new Set<string>()
   private syncingInFlight = false
+  private todoOrderRevision = 0
   private listeners = new Set<(snapshot: AppSnapshot) => void>()
 
   constructor(
@@ -178,6 +180,9 @@ export class SyncEngine {
           todos: normalizedTodos,
           deletedCloudTodos: normalizedDeletedTodos,
           todoOrders: normalizedOrders,
+          todoOrderDirty:
+            Boolean(raw.todoOrderDirty) ||
+            normalizedTodos.some((todo) => todo.manualSortOrder !== undefined),
           notes: Array.isArray(raw.notes) ? raw.notes : [],
           deletedCloudNotes: Array.isArray(raw.deletedCloudNotes) ? raw.deletedCloudNotes : [],
           folders: Array.isArray(raw.folders) ? raw.folders : [],
@@ -195,6 +200,7 @@ export class SyncEngine {
       todos: seed.todos,
       deletedCloudTodos: [],
       todoOrders: [],
+      todoOrderDirty: false,
       notes: seed.notes,
       deletedCloudNotes: [],
       folders: [],
@@ -263,6 +269,7 @@ export class SyncEngine {
     return (
       dirtyNotes +
       dirtyTodos +
+      (this.data.todoOrderDirty ? 1 : 0) +
       this.data.deletedCloudNotes.length +
       this.data.deletedCloudTodos.length
     )
@@ -511,8 +518,11 @@ export class SyncEngine {
       if (todo) todo.manualSortOrder = index
     })
 
+    this.data.todoOrderDirty = true
+    this.todoOrderRevision++
     this.saveToDisk()
     this.emitChange()
+    this.scheduleDebouncedCloudSync(350)
     return this.getSnapshot()
   }
 
@@ -1036,6 +1046,30 @@ export class SyncEngine {
 
         this.data.todos = [...stillDirtyUnpushed, ...mergedCloudTodos]
         dataMutated = true
+      }
+
+      if (this.data.todoOrderDirty) {
+        const hasUnpushedPendingTodo = this.data.todos.some(
+          (todo) => !todo.done && !todo.syncId && !todo.cloudId
+        )
+        if (!hasUnpushedPendingTodo) {
+          const orderRevision = this.todoOrderRevision
+          const orders = this.sortTodosForDisplay(this.data.todos)
+            .filter((todo) => !todo.done)
+            .map((todo) => todo.syncId || todo.cloudId)
+            .filter((id): id is string => Boolean(id))
+
+          await this.apiClient.updateTodoOrders(orders, cloudTodoData.sortETag)
+          this.data.todoOrders = orders
+          if (this.todoOrderRevision === orderRevision) {
+            this.data.todoOrderDirty = false
+            this.data.todos = this.data.todos.map((todo) => ({
+              ...todo,
+              manualSortOrder: undefined
+            }))
+          }
+          dataMutated = true
+        }
       }
 
       if (this.data.deletedCloudNotes.length > 0) {
