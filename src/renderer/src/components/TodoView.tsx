@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  GripVertical,
   ListChecks,
   ListPlus,
   Plus,
@@ -107,6 +108,7 @@ export const TodoView: React.FC = () => {
   const searchQuery = useAppStore((s) => s.searchQuery)
   const addTodo = useAppStore((s) => s.addTodo)
   const toggleTodo = useAppStore((s) => s.toggleTodo)
+  const reorderTodos = useAppStore((s) => s.reorderTodos)
   const updateTodo = useAppStore((s) => s.updateTodo)
   const setTodoReminder = useAppStore((s) => s.setTodoReminder)
   const addSubTodo = useAppStore((s) => s.addSubTodo)
@@ -119,6 +121,7 @@ export const TodoView: React.FC = () => {
   const [inputText, setInputText] = useState('')
   const [selectedTagIdx, setSelectedTagIdx] = useState(0)
   const [showCompleted, setShowCompleted] = useState(true)
+  const [draggedTodoId, setDraggedTodoId] = useState<string | null>(null)
 
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editingText, setEditingText] = useState('')
@@ -231,6 +234,21 @@ export const TodoView: React.FC = () => {
     setEditingId(null)
   }
 
+  const dropTodoOn = async (targetId: string): Promise<void> => {
+    const sourceId = draggedTodoId
+    setDraggedTodoId(null)
+    if (!sourceId || sourceId === targetId) return
+
+    const orderedIds = pending.map((todo) => todo.id)
+    const sourceIndex = orderedIds.indexOf(sourceId)
+    const targetIndex = orderedIds.indexOf(targetId)
+    if (sourceIndex === -1 || targetIndex === -1) return
+
+    const [movedId] = orderedIds.splice(sourceIndex, 1)
+    orderedIds.splice(targetIndex, 0, movedId)
+    await reorderTodos(orderedIds)
+  }
+
   const toggleNewRemindPopover = (): void => {
     if (!showNewRemindPanel) {
       const baseTs = newRemindTime ?? buildDefaultRemindTime()
@@ -290,7 +308,19 @@ export const TodoView: React.FC = () => {
           return (
             <div
               key={item.id}
-              className={`group px-3 py-2.5 rounded-xl border transition ${cardSurface}`}
+              onDragOver={(event) => {
+                if (draggedTodoId && draggedTodoId !== item.id) {
+                  event.preventDefault()
+                  event.dataTransfer.dropEffect = 'move'
+                }
+              }}
+              onDrop={(event) => {
+                event.preventDefault()
+                void dropTodoOn(item.id)
+              }}
+              className={`group px-3 py-2.5 rounded-xl border transition ${cardSurface} ${
+                draggedTodoId === item.id ? 'opacity-45' : ''
+              }`}
             >
               <div className="flex items-start justify-between gap-1.5">
                 <div className="flex items-start gap-2.5 min-w-0 flex-1">
@@ -327,6 +357,22 @@ export const TodoView: React.FC = () => {
 
                 {/* 卡片右上角操作按钮组 */}
                 <div className="flex items-center gap-0.5 shrink-0">
+                  {!q && (
+                    <button
+                      type="button"
+                      draggable
+                      onDragStart={(event) => {
+                        event.dataTransfer.effectAllowed = 'move'
+                        event.dataTransfer.setData('text/plain', item.id)
+                        setDraggedTodoId(item.id)
+                      }}
+                      onDragEnd={() => setDraggedTodoId(null)}
+                      title="拖动调整顺序"
+                      className="no-drag p-1 rounded-md opacity-45 group-hover:opacity-75 hover:!opacity-100 cursor-grab active:cursor-grabbing"
+                    >
+                      <GripVertical className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => openItemRemindEditor(item)}

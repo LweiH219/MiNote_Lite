@@ -282,6 +282,11 @@ export class SyncEngine {
     const finished = items.filter((t) => t.done)
 
     unfinished.sort((a, b) => {
+      if (a.manualSortOrder !== undefined && b.manualSortOrder !== undefined) {
+        return a.manualSortOrder - b.manualSortOrder
+      }
+      if (a.manualSortOrder !== undefined) return 1
+      if (b.manualSortOrder !== undefined) return -1
       if (!a.cloudId && b.cloudId) return -1
       if (a.cloudId && !b.cloudId) return 1
       const ia = a.syncId !== undefined ? orderIndex.get(a.syncId) : undefined
@@ -485,6 +490,29 @@ export class SyncEngine {
     this.saveToDisk()
     this.emitChange()
     this.scheduleDebouncedCloudSync(350)
+    return this.getSnapshot()
+  }
+
+  reorderTodos(ids: string[]): AppSnapshot {
+    const pending = this.data.todos.filter((todo) => !todo.done)
+    const pendingIds = new Set(pending.map((todo) => todo.id))
+    if (
+      !Array.isArray(ids) ||
+      ids.length !== pending.length ||
+      new Set(ids).size !== pending.length ||
+      ids.some((id) => typeof id !== 'string' || !pendingIds.has(id))
+    ) {
+      return this.getSnapshot()
+    }
+
+    const todosById = new Map(pending.map((todo) => [todo.id, todo]))
+    ids.forEach((id, index) => {
+      const todo = todosById.get(id)
+      if (todo) todo.manualSortOrder = index
+    })
+
+    this.saveToDisk()
+    this.emitChange()
     return this.getSnapshot()
   }
 
@@ -960,11 +988,15 @@ export class SyncEngine {
       if (pushedAnyTodo || !this.areTodosUnchanged(cloudTodoData.items, cloudTodoData.orders)) {
         this.data.todoOrders = cloudTodoData.orders
         const existingTagByCloudId = new Map<string, string | undefined>()
+        const existingManualSortByCloudId = new Map<string, number | undefined>()
         const stillDirtyByCloudId = new Map<string, TodoItem>()
         const stillDirtyUnpushed: TodoItem[] = []
         for (const t of this.data.todos) {
           if (t.cloudId !== undefined && t.tag) {
             existingTagByCloudId.set(t.cloudId, t.tag)
+          }
+          if (t.cloudId !== undefined && t.manualSortOrder !== undefined) {
+            existingManualSortByCloudId.set(t.cloudId, t.manualSortOrder)
           }
           if (t.dirty) {
             if (t.cloudId) stillDirtyByCloudId.set(t.cloudId, t)
@@ -995,6 +1027,7 @@ export class SyncEngine {
             remindRepeatType: c.remindRepeatType,
             rawEntity: c.rawEntity,
             tag: existingTagByCloudId.get(c.cloudId),
+            manualSortOrder: existingManualSortByCloudId.get(c.cloudId),
             dirty: false,
             createdAt: c.createdAt,
             updatedAt: c.updatedAt

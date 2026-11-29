@@ -43,6 +43,7 @@ const api: MiNoteBridgeAPI & { onQuickFocus: (cb: () => void) => () => void } = 
   addTodo: (payload: string | AddTodoPayload, tag?: string) =>
     ipcRenderer.invoke('todo:add', payload, tag),
   toggleTodo: (id: string) => ipcRenderer.invoke('todo:toggle', id),
+  reorderTodos: (ids: string[]) => ipcRenderer.invoke('todo:reorder', ids),
   updateTodo: (id: string, text: string) => ipcRenderer.invoke('todo:update', id, text),
   setTodoReminder: (id: string, reminder: TodoReminderInput) =>
     ipcRenderer.invoke('todo:set-reminder', id, reminder),

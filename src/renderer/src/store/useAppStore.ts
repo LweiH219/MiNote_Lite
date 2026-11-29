@@ -32,6 +32,7 @@ interface UIStore {
 
   addTodo: (payload: string | AddTodoPayload, tag?: string) => Promise<void>
   toggleTodo: (id: string) => Promise<void>
+  reorderTodos: (ids: string[]) => Promise<void>
   updateTodo: (id: string, text: string) => Promise<void>
   setTodoReminder: (id: string, reminder: TodoReminderInput) => Promise<void>
   addSubTodo: (todoId: string, content: string) => Promise<void>
@@ -98,6 +99,10 @@ export const useAppStore = create<UIStore>((set) => ({
   },
   toggleTodo: async (id) => {
     const snap = await window.minote.toggleTodo(id)
+    set((s) => ({ snapshot: mergeSnapshot(s.snapshot, snap) }))
+  },
+  reorderTodos: async (ids) => {
+    const snap = await window.minote.reorderTodos(ids)
     set((s) => ({ snapshot: mergeSnapshot(s.snapshot, snap) }))
   },
   updateTodo: async (id, text) => {
