@@ -1,6 +1,6 @@
 import { BrowserWindow } from 'electron'
 import { CHROME_USER_AGENT, MICLOUD_PARTITION, MiCloudAuthManager } from './authManager'
-import { NoteFolder, SubTodoItem, TodoItem } from '@shared/types'
+import { NoteFolder, RemindRepeatType, SubTodoItem, TodoItem } from '@shared/types'
 import { parseExtraInfo, parseMiNoteXmlToPlain } from './xmlParser'
 
 export interface CloudNoteSummary {
@@ -30,6 +30,7 @@ export interface CloudTodoParsed {
   subTodos?: SubTodoItem[]
   done: boolean
   remindTime?: number
+  remindRepeatType?: RemindRepeatType
   rawEntity: Record<string, any>
   createdAt: number
   updatedAt: number
@@ -322,6 +323,7 @@ export class MiCloudApiClient {
 
     const cloudId = Number(rawRecord.id)
     const now = Date.now()
+    const hasRemind = Number(entity.remindTime) > 0 && Number(entity.remindType ?? 2) !== 0
     return {
       cloudId,
       eTag: Number(rawRecord.eTag ?? 0),
@@ -330,7 +332,10 @@ export class MiCloudApiClient {
       text: text || '语音/子任务待办',
       subTodos,
       done: Number(entity.isFinish) === 1,
-      remindTime: Number(entity.remindTime) > 0 ? Number(entity.remindTime) : undefined,
+      remindTime: hasRemind ? Number(entity.remindTime) : undefined,
+      remindRepeatType: hasRemind
+        ? (Number(entity.remindRepeatType || 0) as RemindRepeatType)
+        : 0,
       rawEntity: { ...entity },
       createdAt: Number(entity.createTime || now),
       updatedAt: Number(entity.lastModifiedTime || entity.createTime || now)
@@ -405,26 +410,49 @@ export class MiCloudApiClient {
   async createTodoRecord(params: {
     text: string
     done: boolean
+    subTodos?: SubTodoItem[]
+    remindTime?: number
+    remindRepeatType?: RemindRepeatType
     createdAt?: number
     nextId: number
     nextSortId: number
   }): Promise<CloudTodoParsed> {
     let attemptId = Math.max(1, params.nextId)
+    const hasSubs = Boolean(params.subTodos && params.subTodos.length > 0)
+    const cleanSubs = (params.subTodos || []).map((s) => ({
+      content: s.content,
+      isFinish: params.done ? true : Boolean(s.isFinish)
+    }))
+    const contentField = hasSubs
+      ? JSON.stringify({
+          title: params.text,
+          isExpand: true,
+          subTodoEntities: cleanSubs
+        })
+      : params.text
+    const plainTextField = hasSubs
+      ? [params.text, ...cleanSubs.map((s) => s.content)].join('\n')
+      : params.text
+
+    const hasRemind = Boolean(params.remindTime && params.remindTime > 0)
+    const rTime = hasRemind ? Number(params.remindTime) : 0
+    const rRepeat = hasRemind && !params.done ? (params.remindRepeatType ?? 0) : 0
+
     for (let attempt = 0; attempt < 3; attempt++) {
       const now = Date.now()
       const createdTs = params.createdAt || now
       const recordPayload = {
         type: 'entity',
         contentJson: {
-          listType: 0,
-          content: params.text,
-          plainText: params.text,
+          listType: hasSubs ? 1 : 0,
+          content: contentField,
+          plainText: plainTextField,
           isFinish: params.done ? 1 : 0,
           markFinishTime: params.done ? now : 0,
-          remindType: 0,
-          remindRepeatType: 0,
-          remindTime: 0,
-          firstRemindTime: 0,
+          remindType: hasRemind ? 2 : 0,
+          remindRepeatType: rRepeat,
+          remindTime: rTime,
+          firstRemindTime: rTime,
           audioFileField: '',
           audioFileName: '',
           audioFileSize: 0,
@@ -433,7 +461,7 @@ export class MiCloudApiClient {
           inputType: 0,
           id: attemptId,
           customSortId: params.nextSortId,
-          expireTime: 0,
+          expireTime: rTime,
           hideType: 0,
           folderId: 0,
           colorLabel: 0,
@@ -468,7 +496,10 @@ export class MiCloudApiClient {
         syncId: Number(createdRecord?.contentJson?.entity?.syncId ?? attemptId),
         customSortId: params.nextSortId,
         text: params.text,
+        subTodos: hasSubs ? cleanSubs : undefined,
         done: params.done,
+        remindTime: hasRemind ? rTime : undefined,
+        remindRepeatType: rRepeat as RemindRepeatType,
         rawEntity: recordPayload.contentJson,
         createdAt: createdTs,
         updatedAt: now
@@ -487,14 +518,15 @@ export class MiCloudApiClient {
     delete base.syncId
     delete base.syncEtag
 
-    let listType = Number(base.listType ?? 0)
+    const hasSubs = Boolean(item.subTodos && item.subTodos.length > 0)
+    const listType = hasSubs ? 1 : 0
     let content = item.text
     let plainText = item.text
 
-    if (listType === 1 && item.subTodos && item.subTodos.length > 0) {
+    if (hasSubs && item.subTodos) {
       const updatedSubs = item.subTodos.map((s) => ({
         content: s.content,
-        isFinish: item.done ? true : Boolean(s.isFinish)
+        isFinish: Boolean(s.isFinish)
       }))
       content = JSON.stringify({
         title: item.text,
@@ -502,16 +534,15 @@ export class MiCloudApiClient {
         subTodoEntities: updatedSubs
       })
       plainText = [item.text, ...updatedSubs.map((s) => s.content)].join('\n')
-    } else {
-      listType = 0
     }
 
+    const hasRemind = Boolean(item.remindTime && item.remindTime > 0)
+    const rTime = hasRemind ? Number(item.remindTime) : 0
+    const prevFirstTs = Number(base.firstRemindTime || 0)
+    const firstRemindTime = hasRemind ? (prevFirstTs > 0 ? prevFirstTs : rTime) : 0
+    const remindRepeatType = hasRemind ? (item.done ? 0 : (item.remindRepeatType ?? 0)) : 0
+
     const updatedContentJson = {
-      listType,
-      remindType: 0,
-      remindRepeatType: 0,
-      remindTime: 0,
-      firstRemindTime: 0,
       audioFileField: '',
       audioFileName: '',
       audioFileSize: 0,
@@ -519,7 +550,6 @@ export class MiCloudApiClient {
       inputType: 0,
       id: item.cloudId,
       customSortId: item.customSortId ?? 1048576,
-      expireTime: 0,
       hideType: 0,
       folderId: 0,
       colorLabel: 0,
@@ -528,8 +558,14 @@ export class MiCloudApiClient {
       serverStatus: 0,
       assets: [],
       ...base,
+      listType,
       content,
       plainText,
+      remindType: hasRemind ? 2 : 0,
+      remindRepeatType,
+      remindTime: rTime,
+      firstRemindTime,
+      expireTime: rTime,
       isFinish: item.done ? 1 : 0,
       markFinishTime: item.done ? now : 0,
       lastModifiedTime: now

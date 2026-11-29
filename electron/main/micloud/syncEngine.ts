@@ -1,14 +1,17 @@
-import { app, nativeTheme } from 'electron'
+import { app, nativeTheme, Notification } from 'electron'
 import { existsSync, mkdirSync, promises as fsPromises, readFileSync, writeFileSync } from 'fs'
 import { dirname, join } from 'path'
 import {
+  AddTodoPayload,
   AppSnapshot,
   AuthState,
   NoteFolder,
   NoteItem,
+  RemindRepeatType,
   SaveNotePayload,
   SyncStatus,
   TodoItem,
+  TodoReminderInput,
   WidgetSettings
 } from '@shared/types'
 import { MiCloudAuthManager } from './authManager'
@@ -41,6 +44,45 @@ const DEFAULT_SETTINGS: WidgetSettings = {
   dockSide: 'none'
 }
 
+function computeNextRemindOccurrence(remindTs: number, repeat: RemindRepeatType): number {
+  if (!repeat || remindTs <= 0) return 0
+  const now = Date.now()
+  const base = new Date(remindTs)
+  const cursor = new Date(Math.max(remindTs, now))
+  cursor.setHours(base.getHours(), base.getMinutes(), 0, 0)
+
+  const advanceOnce = (d: Date): void => {
+    if (repeat === 1) {
+      d.setDate(d.getDate() + 1)
+    } else if (repeat === 2) {
+      d.setDate(d.getDate() + 7)
+    } else if (repeat === 3) {
+      do {
+        d.setDate(d.getDate() + 1)
+      } while (d.getDay() === 0 || d.getDay() === 6)
+    } else if (repeat === 7) {
+      const targetDay = base.getDate()
+      d.setDate(1)
+      d.setMonth(d.getMonth() + 1)
+      const maxDay = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()
+      d.setDate(Math.min(targetDay, maxDay))
+    } else if (repeat === 8) {
+      const targetDay = base.getDate()
+      const targetMonth = base.getMonth()
+      d.setDate(1)
+      d.setFullYear(d.getFullYear() + 1)
+      d.setMonth(targetMonth)
+      const maxDay = new Date(d.getFullYear(), targetMonth + 1, 0).getDate()
+      d.setDate(Math.min(targetDay, maxDay))
+    }
+  }
+
+  while (cursor.getTime() <= Math.max(remindTs, now)) {
+    advanceOnce(cursor)
+  }
+  return cursor.getTime()
+}
+
 function createSeedData(): Pick<PersistedData, 'todos' | 'notes'> {
   const now = Date.now()
   return {
@@ -50,6 +92,10 @@ function createSeedData(): Pick<PersistedData, 'todos' | 'notes'> {
         text: '点击右上角「米ID」扫码登录，同步小米手机待办',
         done: false,
         tag: '引导',
+        subTodos: [
+          { content: '支持子待办分步拆解与勾选联动', isFinish: false },
+          { content: '支持定时提醒与周期重复同步', isFinish: false }
+        ],
         createdAt: now - 3000,
         updatedAt: now - 3000
       },
@@ -68,7 +114,7 @@ function createSeedData(): Pick<PersistedData, 'todos' | 'notes'> {
         folderId: '0',
         title: '欢迎使用 MiNote Lite 桌面便签',
         content:
-          '轻量级小米云服务桌面插件：\n- 顶部水滴图标可无级调节亚克力磨砂浓度与深浅色\n- 登录小米账号后，待办事项与云笔记将与手机端双向同步',
+          '轻量级小米云服务桌面插件：\n- 顶部水滴图标可无级调节亚克力磨砂浓度与深浅色\n- 登录小米账号后，待办事项、子待办、提醒与云笔记均与手机端双向同步',
         snippet: '轻量级小米云服务桌面插件：顶部水滴图标可无级调节亚克力磨砂浓度...',
         colorId: 0,
         pinned: true,
@@ -87,14 +133,17 @@ export class SyncEngine {
   private syncStatus: SyncStatus = { status: 'idle', lastSyncAt: null, pendingCount: 0 }
   private lastNoteSyncTag = ''
   private pollTimer: NodeJS.Timeout | null = null
+  private reminderTimer: NodeJS.Timeout | null = null
   private debounceSyncTimer: NodeJS.Timeout | null = null
   private diskSaveTimer: NodeJS.Timeout | null = null
+  private firedReminderKeys = new Set<string>()
   private syncingInFlight = false
   private listeners = new Set<(snapshot: AppSnapshot) => void>()
 
   constructor(
     private authManager: MiCloudAuthManager,
-    private apiClient: MiCloudApiClient
+    private apiClient: MiCloudApiClient,
+    private onReminderActivate?: () => void
   ) {
     this.storePath = join(app.getPath('userData'), 'minote-lite-store.json')
     this.data = this.loadFromDisk()
@@ -137,9 +186,6 @@ export class SyncEngine {
     }
   }
 
-  /**
-   * 异步防抖落盘：避免同步阻塞主进程事件循环与高频重复序列化
-   */
   private saveToDisk(): void {
     if (this.diskSaveTimer) {
       clearTimeout(this.diskSaveTimer)
@@ -165,6 +211,10 @@ export class SyncEngine {
     if (this.diskSaveTimer) {
       clearTimeout(this.diskSaveTimer)
       this.diskSaveTimer = null
+    }
+    if (this.reminderTimer) {
+      clearInterval(this.reminderTimer)
+      this.reminderTimer = null
     }
     try {
       const dir = dirname(this.storePath)
@@ -230,9 +280,6 @@ export class SyncEngine {
     return [...unfinished, ...finished]
   }
 
-  /**
-   * 生成前端轻量快照：剥离 rawXml 与 rawEntity 等主进程专属同步大字段，大幅减少 IPC 拷贝与前端堆内存占用
-   */
   getSnapshot(): AppSnapshot {
     this.syncStatus.pendingCount = this.countPending()
     const visibleNotes = this.data.notes
@@ -267,13 +314,54 @@ export class SyncEngine {
   }
 
   async initialize(): Promise<void> {
+    // 预标记启动前已过期的历史提醒，避免冷启动时弹出陈旧通知
+    const startupNow = Date.now()
+    for (const t of this.data.todos) {
+      if (t.remindTime && t.remindTime < startupNow - 60_000) {
+        this.firedReminderKeys.add(`${t.id}_${t.remindTime}`)
+      }
+    }
+
     await this.authManager.persistExistingSessionCookies()
     this.auth = await this.authManager.getAuthState()
     if (this.auth.loggedIn || (await this.authManager.getAuthTokens()).hasPassToken) {
       void this.syncNow({ silent: false })
     }
     this.restartPollingTimer()
+    this.startReminderTimer()
     nativeTheme.on('updated', () => this.emitChange())
+  }
+
+  /**
+   * 纯内存轻量级提醒到点检查（每 15 秒扫描一次本地数组，零网络与渲染开销）
+   */
+  private startReminderTimer(): void {
+    if (this.reminderTimer) clearInterval(this.reminderTimer)
+    this.reminderTimer = setInterval(() => {
+      if (!Notification.isSupported()) return
+      const now = Date.now()
+      for (const item of this.data.todos) {
+        if (item.done || !item.remindTime) continue
+        if (now >= item.remindTime && now - item.remindTime <= 10 * 60_000) {
+          const key = `${item.id}_${item.remindTime}`
+          if (this.firedReminderKeys.has(key)) continue
+          this.firedReminderKeys.add(key)
+
+          const subCount = item.subTodos?.filter((s) => !s.isFinish).length ?? 0
+          const bodyText =
+            subCount > 0 ? `${item.text}（还有 ${subCount} 个子项未完成）` : item.text
+
+          const notif = new Notification({
+            title: '小米云待办提醒',
+            body: bodyText
+          })
+          notif.on('click', () => {
+            this.onReminderActivate?.()
+          })
+          notif.show()
+        }
+      }
+    }, 15_000)
   }
 
   restartPollingTimer(isBackgroundQuiet = false): void {
@@ -298,21 +386,38 @@ export class SyncEngine {
     }, delayMs)
   }
 
-  addTodo(text: string, tag?: string): AppSnapshot {
-    const trimmed = text.trim()
+  // ==================== 待办、子待办与提醒操作 ====================
+
+  addTodo(payload: string | AddTodoPayload, tagArg?: string): AppSnapshot {
+    const normalized: AddTodoPayload =
+      typeof payload === 'string' ? { text: payload, tag: tagArg } : payload
+
+    const trimmed = normalized.text.trim()
     if (!trimmed) return this.getSnapshot()
+
     const now = Date.now()
     const maxSort = this.data.todos.reduce((m, t) => Math.max(m, t.customSortId ?? 0), 0)
+    const cleanSubs =
+      normalized.subTodos
+        ?.map((s) => ({ content: s.content.trim(), isFinish: Boolean(s.isFinish) }))
+        .filter((s) => s.content.length > 0) || undefined
+
+    const hasRemind = Boolean(normalized.remindTime && normalized.remindTime > 0)
+
     this.data.todos.unshift({
       id: `local_todo_${now}_${Math.random().toString(36).slice(2, 7)}`,
       text: trimmed,
+      subTodos: cleanSubs && cleanSubs.length > 0 ? cleanSubs : undefined,
       done: false,
-      tag: tag?.trim() || undefined,
+      remindTime: hasRemind ? normalized.remindTime : undefined,
+      remindRepeatType: hasRemind ? (normalized.remindRepeatType ?? 0) : 0,
+      tag: normalized.tag?.trim() || undefined,
       customSortId: maxSort + 1048576,
       dirty: true,
       createdAt: now,
       updatedAt: now
     })
+
     this.saveToDisk()
     this.emitChange()
     this.scheduleDebouncedCloudSync(350)
@@ -321,16 +426,47 @@ export class SyncEngine {
 
   toggleTodo(id: string): AppSnapshot {
     const target = this.data.todos.find((t) => t.id === id)
-    if (target) {
-      target.done = !target.done
-      target.updatedAt = Date.now()
-      if (!target.id.startsWith('seed_')) {
-        target.dirty = true
-      }
-      this.saveToDisk()
-      this.emitChange()
-      this.scheduleDebouncedCloudSync(350)
+    if (!target) return this.getSnapshot()
+
+    const wasDone = target.done
+    const nextDone = !wasDone
+    const now = Date.now()
+    target.done = nextDone
+    target.updatedAt = now
+
+    // 主待办与全部子待办完成态双向联动（对齐小米官方待办协议逻辑）
+    if (target.subTodos && target.subTodos.length > 0) {
+      target.subTodos = target.subTodos.map((s) => ({ ...s, isFinish: nextDone }))
     }
+
+    // 若该待办配置了周期性重复提醒，在勾选完成时自动滚动生成下一周期的待办实例
+    if (!wasDone && nextDone && target.remindTime && target.remindRepeatType) {
+      const nextTs = computeNextRemindOccurrence(target.remindTime, target.remindRepeatType)
+      if (nextTs > 0) {
+        const maxSort = this.data.todos.reduce((m, t) => Math.max(m, t.customSortId ?? 0), 0)
+        this.data.todos.unshift({
+          id: `local_todo_${now}_${Math.random().toString(36).slice(2, 7)}`,
+          text: target.text,
+          subTodos: target.subTodos?.map((s) => ({ content: s.content, isFinish: false })),
+          done: false,
+          remindTime: nextTs,
+          remindRepeatType: target.remindRepeatType,
+          tag: target.tag,
+          customSortId: maxSort + 1048576,
+          dirty: true,
+          createdAt: now,
+          updatedAt: now
+        })
+      }
+      target.remindRepeatType = 0
+    }
+
+    if (!target.id.startsWith('seed_')) {
+      target.dirty = true
+    }
+    this.saveToDisk()
+    this.emitChange()
+    this.scheduleDebouncedCloudSync(350)
     return this.getSnapshot()
   }
 
@@ -347,6 +483,109 @@ export class SyncEngine {
       this.emitChange()
       this.scheduleDebouncedCloudSync(450)
     }
+    return this.getSnapshot()
+  }
+
+  setTodoReminder(id: string, reminder: TodoReminderInput): AppSnapshot {
+    const target = this.data.todos.find((t) => t.id === id)
+    if (!target) return this.getSnapshot()
+
+    if (reminder.remindTime && reminder.remindTime > 0) {
+      target.remindTime = reminder.remindTime
+      target.remindRepeatType = reminder.remindRepeatType ?? 0
+      this.firedReminderKeys.delete(`${target.id}_${target.remindTime}`)
+    } else {
+      target.remindTime = undefined
+      target.remindRepeatType = 0
+    }
+
+    target.updatedAt = Date.now()
+    if (!target.id.startsWith('seed_')) {
+      target.dirty = true
+    }
+    this.saveToDisk()
+    this.emitChange()
+    this.scheduleDebouncedCloudSync(350)
+    return this.getSnapshot()
+  }
+
+  addSubTodo(todoId: string, content: string): AppSnapshot {
+    const target = this.data.todos.find((t) => t.id === todoId)
+    const trimmed = content.trim()
+    if (!target || !trimmed) return this.getSnapshot()
+
+    const subs = target.subTodos ? [...target.subTodos] : []
+    subs.push({ content: trimmed, isFinish: false })
+    target.subTodos = subs
+    if (target.done) {
+      target.done = false
+    }
+    target.updatedAt = Date.now()
+    if (!target.id.startsWith('seed_')) {
+      target.dirty = true
+    }
+    this.saveToDisk()
+    this.emitChange()
+    this.scheduleDebouncedCloudSync(350)
+    return this.getSnapshot()
+  }
+
+  toggleSubTodo(todoId: string, subIndex: number): AppSnapshot {
+    const target = this.data.todos.find((t) => t.id === todoId)
+    if (!target?.subTodos || !target.subTodos[subIndex]) return this.getSnapshot()
+
+    const subs = target.subTodos.map((s, idx) =>
+      idx === subIndex ? { ...s, isFinish: !s.isFinish } : s
+    )
+    target.subTodos = subs
+    const allFinished = subs.length > 0 && subs.every((s) => s.isFinish)
+    if (allFinished !== target.done) {
+      target.done = allFinished
+    }
+    target.updatedAt = Date.now()
+    if (!target.id.startsWith('seed_')) {
+      target.dirty = true
+    }
+    this.saveToDisk()
+    this.emitChange()
+    this.scheduleDebouncedCloudSync(350)
+    return this.getSnapshot()
+  }
+
+  updateSubTodo(todoId: string, subIndex: number, content: string): AppSnapshot {
+    const target = this.data.todos.find((t) => t.id === todoId)
+    const trimmed = content.trim()
+    if (!target?.subTodos || !target.subTodos[subIndex] || !trimmed) return this.getSnapshot()
+
+    target.subTodos = target.subTodos.map((s, idx) =>
+      idx === subIndex ? { ...s, content: trimmed } : s
+    )
+    target.updatedAt = Date.now()
+    if (!target.id.startsWith('seed_')) {
+      target.dirty = true
+    }
+    this.saveToDisk()
+    this.emitChange()
+    this.scheduleDebouncedCloudSync(450)
+    return this.getSnapshot()
+  }
+
+  deleteSubTodo(todoId: string, subIndex: number): AppSnapshot {
+    const target = this.data.todos.find((t) => t.id === todoId)
+    if (!target?.subTodos || !target.subTodos[subIndex]) return this.getSnapshot()
+
+    const nextSubs = target.subTodos.filter((_, idx) => idx !== subIndex)
+    target.subTodos = nextSubs.length > 0 ? nextSubs : undefined
+    if (nextSubs.length > 0) {
+      target.done = nextSubs.every((s) => s.isFinish)
+    }
+    target.updatedAt = Date.now()
+    if (!target.id.startsWith('seed_')) {
+      target.dirty = true
+    }
+    this.saveToDisk()
+    this.emitChange()
+    this.scheduleDebouncedCloudSync(350)
     return this.getSnapshot()
   }
 
@@ -380,6 +619,8 @@ export class SyncEngine {
     }
     return this.getSnapshot()
   }
+
+  // ==================== 笔记操作 ====================
 
   saveNote(payload: SaveNotePayload): { snapshot: AppSnapshot; saved: NoteItem } {
     const now = Date.now()
@@ -501,7 +742,15 @@ export class SyncEngine {
     }
     for (const c of cloudItems) {
       const loc = localByCloudId.get(c.cloudId)
-      if (!loc || loc.eTag !== c.eTag || loc.done !== c.done || loc.text !== c.text) {
+      if (
+        !loc ||
+        loc.eTag !== c.eTag ||
+        loc.done !== c.done ||
+        loc.text !== c.text ||
+        loc.remindTime !== c.remindTime ||
+        (loc.remindRepeatType ?? 0) !== (c.remindRepeatType ?? 0) ||
+        JSON.stringify(loc.subTodos || []) !== JSON.stringify(c.subTodos || [])
+      ) {
         return false
       }
     }
@@ -550,7 +799,6 @@ export class SyncEngine {
     const hasLocalPending = this.countPending() > 0
     const isSilentPoll = Boolean(options.silent) && !hasLocalPending
 
-    // 后台静默定时轮询且无本地待推送修改时，不触发 syncing 状态动画与全窗口重绘
     if (!isSilentPoll) {
       this.syncStatus = {
         status: 'syncing',
@@ -596,6 +844,9 @@ export class SyncEngine {
           const created = await this.apiClient.createTodoRecord({
             text: localTodo.text,
             done: localTodo.done,
+            subTodos: localTodo.subTodos,
+            remindTime: localTodo.remindTime,
+            remindRepeatType: localTodo.remindRepeatType,
             createdAt: localTodo.createdAt,
             nextId: maxEntityId,
             nextSortId: maxSortId
@@ -645,6 +896,7 @@ export class SyncEngine {
           subTodos: c.subTodos,
           done: c.done,
           remindTime: c.remindTime,
+          remindRepeatType: c.remindRepeatType,
           rawEntity: c.rawEntity,
           tag: existingTagByCloudId.get(c.cloudId),
           dirty: false,
@@ -796,7 +1048,6 @@ export class SyncEngine {
         message: '已与小米云同步'
       }
 
-      // 静默轮询期间若云端与鉴权状态均无任何变化，跳过写盘与 IPC 广播，保持 0% CPU 静默
       if (dataMutated || !isSilentPoll || !prevLoggedIn || prevStatus !== 'synced') {
         this.saveToDisk()
         this.emitChange()

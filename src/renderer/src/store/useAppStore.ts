@@ -1,8 +1,10 @@
 import { create } from 'zustand'
 import {
+  AddTodoPayload,
   AppSnapshot,
   DockSide,
   SaveNotePayload,
+  TodoReminderInput,
   WidgetSettings,
   WindowMode
 } from '@shared/types'
@@ -27,9 +29,14 @@ interface UIStore {
   setShowSettings: (v: boolean) => void
   setIsHovered: (v: boolean) => void
 
-  addTodo: (text: string, tag?: string) => Promise<void>
+  addTodo: (payload: string | AddTodoPayload, tag?: string) => Promise<void>
   toggleTodo: (id: string) => Promise<void>
   updateTodo: (id: string, text: string) => Promise<void>
+  setTodoReminder: (id: string, reminder: TodoReminderInput) => Promise<void>
+  addSubTodo: (todoId: string, content: string) => Promise<void>
+  toggleSubTodo: (todoId: string, subIndex: number) => Promise<void>
+  updateSubTodo: (todoId: string, subIndex: number, content: string) => Promise<void>
+  deleteSubTodo: (todoId: string, subIndex: number) => Promise<void>
   deleteTodo: (id: string) => Promise<void>
   clearCompletedTodos: () => Promise<void>
 
@@ -73,8 +80,8 @@ export const useAppStore = create<UIStore>((set) => ({
   setShowSettings: (showSettings) => set({ showSettings, showOpacityPopover: false }),
   setIsHovered: (isHovered) => set({ isHovered }),
 
-  addTodo: async (text, tag) => {
-    const snap = await window.minote.addTodo(text, tag)
+  addTodo: async (payload, tag) => {
+    const snap = await window.minote.addTodo(payload, tag)
     set({ snapshot: snap })
   },
   toggleTodo: async (id) => {
@@ -83,6 +90,26 @@ export const useAppStore = create<UIStore>((set) => ({
   },
   updateTodo: async (id, text) => {
     const snap = await window.minote.updateTodo(id, text)
+    set({ snapshot: snap })
+  },
+  setTodoReminder: async (id, reminder) => {
+    const snap = await window.minote.setTodoReminder(id, reminder)
+    set({ snapshot: snap })
+  },
+  addSubTodo: async (todoId, content) => {
+    const snap = await window.minote.addSubTodo(todoId, content)
+    set({ snapshot: snap })
+  },
+  toggleSubTodo: async (todoId, subIndex) => {
+    const snap = await window.minote.toggleSubTodo(todoId, subIndex)
+    set({ snapshot: snap })
+  },
+  updateSubTodo: async (todoId, subIndex, content) => {
+    const snap = await window.minote.updateSubTodo(todoId, subIndex, content)
+    set({ snapshot: snap })
+  },
+  deleteSubTodo: async (todoId, subIndex) => {
+    const snap = await window.minote.deleteSubTodo(todoId, subIndex)
     set({ snapshot: snap })
   },
   deleteTodo: async (id) => {

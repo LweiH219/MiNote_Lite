@@ -1,10 +1,24 @@
 export type WindowMode = 'widget' | 'mini' | 'edge'
 export type DockSide = 'none' | 'left' | 'right' | 'top'
 export type ThemePreference = 'system' | 'light' | 'dark'
+export type RemindRepeatType = 0 | 1 | 2 | 3 | 7 | 8
 
 export interface SubTodoItem {
   content: string
   isFinish: boolean
+}
+
+export interface TodoReminderInput {
+  remindTime: number | null
+  remindRepeatType?: RemindRepeatType
+}
+
+export interface AddTodoPayload {
+  text: string
+  tag?: string
+  remindTime?: number
+  remindRepeatType?: RemindRepeatType
+  subTodos?: SubTodoItem[]
 }
 
 export interface TodoItem {
@@ -17,6 +31,7 @@ export interface TodoItem {
   subTodos?: SubTodoItem[]
   done: boolean
   remindTime?: number
+  remindRepeatType?: RemindRepeatType
   rawEntity?: Record<string, unknown>
   tag?: string
   dirty?: boolean
@@ -105,9 +120,14 @@ export interface MiNoteBridgeAPI {
   onStateChanged: (callback: (snapshot: AppSnapshot) => void) => () => void
   onEdgeTuckChanged: (callback: (payload: EdgeTuckPayload) => void) => () => void
 
-  addTodo: (text: string, tag?: string) => Promise<AppSnapshot>
+  addTodo: (payload: string | AddTodoPayload, tag?: string) => Promise<AppSnapshot>
   toggleTodo: (id: string) => Promise<AppSnapshot>
   updateTodo: (id: string, text: string) => Promise<AppSnapshot>
+  setTodoReminder: (id: string, reminder: TodoReminderInput) => Promise<AppSnapshot>
+  addSubTodo: (todoId: string, content: string) => Promise<AppSnapshot>
+  toggleSubTodo: (todoId: string, subIndex: number) => Promise<AppSnapshot>
+  updateSubTodo: (todoId: string, subIndex: number, content: string) => Promise<AppSnapshot>
+  deleteSubTodo: (todoId: string, subIndex: number) => Promise<AppSnapshot>
   deleteTodo: (id: string) => Promise<AppSnapshot>
   clearCompletedTodos: () => Promise<AppSnapshot>
 

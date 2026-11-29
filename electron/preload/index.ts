@@ -1,10 +1,12 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import {
+  AddTodoPayload,
   AppSnapshot,
   DockSide,
   EdgeTuckPayload,
   MiNoteBridgeAPI,
   SaveNotePayload,
+  TodoReminderInput,
   WidgetSettings,
   WindowMode
 } from '@shared/types'
@@ -38,9 +40,20 @@ const api: MiNoteBridgeAPI & { onQuickFocus: (cb: () => void) => () => void } = 
     return () => ipcRenderer.removeListener('quick:focus', handler)
   },
 
-  addTodo: (text: string, tag?: string) => ipcRenderer.invoke('todo:add', text, tag),
+  addTodo: (payload: string | AddTodoPayload, tag?: string) =>
+    ipcRenderer.invoke('todo:add', payload, tag),
   toggleTodo: (id: string) => ipcRenderer.invoke('todo:toggle', id),
   updateTodo: (id: string, text: string) => ipcRenderer.invoke('todo:update', id, text),
+  setTodoReminder: (id: string, reminder: TodoReminderInput) =>
+    ipcRenderer.invoke('todo:set-reminder', id, reminder),
+  addSubTodo: (todoId: string, content: string) =>
+    ipcRenderer.invoke('todo:add-sub', todoId, content),
+  toggleSubTodo: (todoId: string, subIndex: number) =>
+    ipcRenderer.invoke('todo:toggle-sub', todoId, subIndex),
+  updateSubTodo: (todoId: string, subIndex: number, content: string) =>
+    ipcRenderer.invoke('todo:update-sub', todoId, subIndex, content),
+  deleteSubTodo: (todoId: string, subIndex: number) =>
+    ipcRenderer.invoke('todo:delete-sub', todoId, subIndex),
   deleteTodo: (id: string) => ipcRenderer.invoke('todo:delete', id),
   clearCompletedTodos: () => ipcRenderer.invoke('todo:clear-completed'),
 

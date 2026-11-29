@@ -6,6 +6,14 @@ export interface ReleaseLogEntry {
 
 export const CHANGELOG_ENTRIES: ReleaseLogEntry[] = [
   {
+    version: '1.5.0',
+    date: '2026-11-29',
+    highlights: [
+      '新增子待办清单功能：支持子项增删改、父子完成态联动及小米云双向同步',
+      '新增待办提醒设置：支持快捷预设、自定义时间与重复周期，到点推送系统桌面通知'
+    ]
+  },
+  {
     version: '1.4.0',
     date: '2026-11-29',
     highlights: [

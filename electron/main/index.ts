@@ -1,6 +1,13 @@
-import { app, BrowserWindow, ipcMain, powerMonitor } from 'electron'
+import { app, ipcMain, powerMonitor } from 'electron'
 import { join } from 'path'
-import { DockSide, SaveNotePayload, WidgetSettings, WindowMode } from '@shared/types'
+import {
+  AddTodoPayload,
+  DockSide,
+  SaveNotePayload,
+  TodoReminderInput,
+  WidgetSettings,
+  WindowMode
+} from '@shared/types'
 import { MiCloudAuthManager } from './micloud/authManager'
 import { MiCloudApiClient } from './micloud/apiClient'
 import { SyncEngine } from './micloud/syncEngine'
@@ -44,9 +51,26 @@ function registerIpcHandlers(): void {
     edgeTucked: windowManager?.isEdgeTucked() ?? false
   }))
 
-  ipcMain.handle('todo:add', (_e, text: string, tag?: string) => syncEngine.addTodo(text, tag))
+  ipcMain.handle('todo:add', (_e, payload: string | AddTodoPayload, tag?: string) =>
+    syncEngine.addTodo(payload, tag)
+  )
   ipcMain.handle('todo:toggle', (_e, id: string) => syncEngine.toggleTodo(id))
   ipcMain.handle('todo:update', (_e, id: string, text: string) => syncEngine.updateTodo(id, text))
+  ipcMain.handle('todo:set-reminder', (_e, id: string, reminder: TodoReminderInput) =>
+    syncEngine.setTodoReminder(id, reminder)
+  )
+  ipcMain.handle('todo:add-sub', (_e, todoId: string, content: string) =>
+    syncEngine.addSubTodo(todoId, content)
+  )
+  ipcMain.handle('todo:toggle-sub', (_e, todoId: string, subIndex: number) =>
+    syncEngine.toggleSubTodo(todoId, subIndex)
+  )
+  ipcMain.handle('todo:update-sub', (_e, todoId: string, subIndex: number, content: string) =>
+    syncEngine.updateSubTodo(todoId, subIndex, content)
+  )
+  ipcMain.handle('todo:delete-sub', (_e, todoId: string, subIndex: number) =>
+    syncEngine.deleteSubTodo(todoId, subIndex)
+  )
   ipcMain.handle('todo:delete', (_e, id: string) => syncEngine.deleteTodo(id))
   ipcMain.handle('todo:clear-completed', () => syncEngine.clearCompletedTodos())
 
@@ -129,7 +153,9 @@ app.whenReady().then(async () => {
 
   authManager = new MiCloudAuthManager()
   apiClient = new MiCloudApiClient(authManager)
-  syncEngine = new SyncEngine(authManager, apiClient)
+  syncEngine = new SyncEngine(authManager, apiClient, () => {
+    windowManager?.showMain()
+  })
 
   windowManager = new WindowManager(syncEngine, preloadPath, rendererEntry)
   quickCapture = new QuickCaptureManager(syncEngine, windowManager, preloadPath, rendererEntry)
