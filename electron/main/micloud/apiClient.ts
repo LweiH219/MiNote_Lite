@@ -22,9 +22,9 @@ export interface CloudNoteDetail extends CloudNoteSummary {
 }
 
 export interface CloudTodoParsed {
-  cloudId: number
-  eTag: number
-  syncId: number
+  cloudId: string
+  eTag: string
+  syncId: string
   customSortId: number
   text: string
   subTodos?: SubTodoItem[]
@@ -321,13 +321,21 @@ export class MiCloudApiClient {
 
     if (!text && (!subTodos || subTodos.length === 0)) return null
 
-    const cloudId = Number(rawRecord.id)
+    const cloudId = String(rawRecord.id ?? '').trim()
+    if (!cloudId || cloudId === '0') return null
+
     const now = Date.now()
     const hasRemind = Number(entity.remindTime) > 0 && Number(entity.remindType ?? 2) !== 0
+    const assets = Array.isArray(rawRecord.contentJson?.assets)
+      ? rawRecord.contentJson.assets
+      : Array.isArray(entity.assets)
+        ? entity.assets
+        : []
+
     return {
       cloudId,
-      eTag: Number(rawRecord.eTag ?? 0),
-      syncId: Number(entity.syncId ?? cloudId),
+      eTag: String(rawRecord.eTag ?? '0'),
+      syncId: String(entity.syncId ?? cloudId),
       customSortId: Number(entity.customSortId ?? 0),
       text: text || '语音/子任务待办',
       subTodos,
@@ -336,13 +344,13 @@ export class MiCloudApiClient {
       remindRepeatType: hasRemind
         ? (Number(entity.remindRepeatType || 0) as RemindRepeatType)
         : 0,
-      rawEntity: { ...entity },
+      rawEntity: { ...entity, assets },
       createdAt: Number(entity.createTime || now),
       updatedAt: Number(entity.lastModifiedTime || entity.createTime || now)
     }
   }
 
-  async fetchTodoRecords(): Promise<{ items: CloudTodoParsed[]; orders: number[] }> {
+  async fetchTodoRecords(): Promise<{ items: CloudTodoParsed[]; orders: string[] }> {
     const allRawRecords: any[] = []
     let syncToken: any = undefined
     let hasMore = true
@@ -386,13 +394,13 @@ export class MiCloudApiClient {
     }
 
     // 拉取排序记录 (id = 0)
-    let orders: number[] = []
+    let orders: string[] = []
     try {
       const sortResp = await this.requestJson<any>(`/todo/v1/user/records/0?ts=${Date.now()}`)
       const sortPayload = sortResp?.data !== undefined ? sortResp.data : sortResp
       const rawOrders = sortPayload?.record?.contentJson?.sort?.orders
       if (Array.isArray(rawOrders)) {
-        orders = rawOrders.map((x: any) => Number(x)).filter((x: number) => !isNaN(x))
+        orders = rawOrders.map((x: any) => String(x ?? '').trim()).filter(Boolean)
       }
     } catch {
       // 部分新账号尚未生成 sort=0 记录，忽略即可
@@ -490,10 +498,11 @@ export class MiCloudApiClient {
       const parsed = this.parseCloudTodoRecord(createdRecord)
       if (parsed) return parsed
 
+      const fallbackCloudId = String(createdRecord?.id ?? attemptId)
       return {
-        cloudId: Number(createdRecord?.id ?? attemptId),
-        eTag: Number(createdRecord?.eTag ?? 1),
-        syncId: Number(createdRecord?.contentJson?.entity?.syncId ?? attemptId),
+        cloudId: fallbackCloudId,
+        eTag: String(createdRecord?.eTag ?? '1'),
+        syncId: String(createdRecord?.contentJson?.entity?.syncId ?? fallbackCloudId),
         customSortId: params.nextSortId,
         text: params.text,
         subTodos: hasSubs ? cleanSubs : undefined,
@@ -510,13 +519,13 @@ export class MiCloudApiClient {
   }
 
   async updateTodoRecord(item: TodoItem): Promise<CloudTodoParsed | null> {
-    if (item.cloudId === undefined) return null
+    if (!item.cloudId) return null
+    const cloudId = String(item.cloudId)
     const now = Date.now()
     const base = item.rawEntity ? { ...item.rawEntity } : {}
     delete base.encryptInfo
     delete base.complex
-    delete base.syncId
-    delete base.syncEtag
+    delete base.contentSHA1
 
     const hasSubs = Boolean(item.subTodos && item.subTodos.length > 0)
     const listType = hasSubs ? 1 : 0
@@ -548,7 +557,7 @@ export class MiCloudApiClient {
       audioFileSize: 0,
       createTime: item.createdAt || now,
       inputType: 0,
-      id: item.cloudId,
+      id: base.id ?? 0,
       customSortId: item.customSortId ?? 1048576,
       hideType: 0,
       folderId: 0,
@@ -556,6 +565,7 @@ export class MiCloudApiClient {
       source: 0,
       localStatus: 0,
       serverStatus: 0,
+      is_finish: false,
       assets: [],
       ...base,
       listType,
@@ -571,26 +581,26 @@ export class MiCloudApiClient {
       lastModifiedTime: now
     }
 
-    const sendWithETag = async (eTagToUse: number): Promise<any> => {
+    const sendWithETag = async (eTagToUse: string): Promise<any> => {
       const recordWrapper = {
-        id: item.cloudId,
+        id: cloudId,
         eTag: eTagToUse,
         type: 'entity',
         contentJson: updatedContentJson
       }
-      return this.requestJson<any>(`/todo/v1/user/records/${item.cloudId}/update`, {
+      return this.requestJson<any>(`/todo/v1/user/records/${encodeURIComponent(cloudId)}/update`, {
         method: 'POST',
         form: {
-          previousETag: String(eTagToUse),
+          previousETag: eTagToUse,
           record: JSON.stringify(recordWrapper)
         }
       })
     }
 
-    let resp = await sendWithETag(item.eTag ?? 0)
+    let resp = await sendWithETag(String(item.eTag ?? '0'))
     let respPayload = resp?.data !== undefined ? resp.data : resp || {}
     if (respPayload?.conflictType === 'eTag' && respPayload?.conflictRecord?.eTag !== undefined) {
-      resp = await sendWithETag(Number(respPayload.conflictRecord.eTag))
+      resp = await sendWithETag(String(respPayload.conflictRecord.eTag))
       respPayload = resp?.data !== undefined ? resp.data : resp || {}
     }
 
@@ -598,8 +608,8 @@ export class MiCloudApiClient {
     return updatedRecord ? this.parseCloudTodoRecord(updatedRecord) : null
   }
 
-  async deleteTodoRecord(cloudId: number, eTag: number): Promise<void> {
-    await this.requestJson<any>(`/todo/v1/user/records/${cloudId}/delete`, {
+  async deleteTodoRecord(cloudId: string, eTag: string): Promise<void> {
+    await this.requestJson<any>(`/todo/v1/user/records/${encodeURIComponent(String(cloudId))}/delete`, {
       method: 'POST',
       form: {
         prevETag: String(eTag)

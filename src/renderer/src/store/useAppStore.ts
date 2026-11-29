@@ -42,6 +42,7 @@ interface UIStore {
   clearCompletedTodos: () => Promise<void>
 
   saveNote: (payload: SaveNotePayload) => Promise<string>
+  ensureNoteDetail: (id: string) => Promise<void>
   deleteNote: (id: string) => Promise<void>
   togglePinNote: (id: string) => Promise<void>
 
@@ -136,6 +137,10 @@ export const useAppStore = create<UIStore>((set) => ({
     const { snapshot, saved } = await window.minote.saveNote(payload)
     set((s) => ({ snapshot: mergeSnapshot(s.snapshot, snapshot) }))
     return saved.id
+  },
+  ensureNoteDetail: async (id) => {
+    const snap = await window.minote.ensureNoteDetail(id)
+    set((s) => ({ snapshot: mergeSnapshot(s.snapshot, snap) }))
   },
   deleteNote: async (id) => {
     const snap = await window.minote.deleteNote(id)

@@ -23,9 +23,9 @@ export interface AddTodoPayload {
 
 export interface TodoItem {
   id: string
-  cloudId?: number
-  eTag?: number
-  syncId?: number
+  cloudId?: string
+  eTag?: string
+  syncId?: string
   customSortId?: number
   text: string
   subTodos?: SubTodoItem[]
@@ -146,6 +146,7 @@ export interface MiNoteBridgeAPI {
   clearCompletedTodos: () => Promise<AppSnapshot>
 
   saveNote: (payload: SaveNotePayload) => Promise<{ snapshot: AppSnapshot; saved: NoteItem }>
+  ensureNoteDetail: (id: string) => Promise<AppSnapshot>
   deleteNote: (id: string) => Promise<AppSnapshot>
   togglePinNote: (id: string) => Promise<AppSnapshot>
 

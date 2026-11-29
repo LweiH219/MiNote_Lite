@@ -20,8 +20,8 @@ import { serializePlainToMiNoteXml } from './xmlParser'
 
 interface PersistedData {
   todos: TodoItem[]
-  deletedCloudTodos: Array<{ cloudId: number; eTag: number }>
-  todoOrders: number[]
+  deletedCloudTodos: Array<{ cloudId: string; eTag: string }>
+  todoOrders: string[]
   notes: NoteItem[]
   deletedCloudNotes: Array<{ cloudId: string; cloudTag: string }>
   folders: NoteFolder[]
@@ -156,10 +156,28 @@ export class SyncEngine {
     try {
       if (existsSync(this.storePath)) {
         const raw = JSON.parse(readFileSync(this.storePath, 'utf-8')) as Partial<PersistedData>
+        const normalizedTodos: TodoItem[] = Array.isArray(raw.todos)
+          ? raw.todos.map((t) => ({
+              ...t,
+              cloudId: t.cloudId !== undefined ? String(t.cloudId) : undefined,
+              eTag: t.eTag !== undefined ? String(t.eTag) : undefined,
+              syncId: t.syncId !== undefined ? String(t.syncId) : undefined
+            }))
+          : []
+        const normalizedDeletedTodos = Array.isArray(raw.deletedCloudTodos)
+          ? raw.deletedCloudTodos.map((d) => ({
+              cloudId: String(d.cloudId),
+              eTag: String(d.eTag)
+            }))
+          : []
+        const normalizedOrders = Array.isArray(raw.todoOrders)
+          ? raw.todoOrders.map((x) => String(x)).filter(Boolean)
+          : []
+
         return {
-          todos: Array.isArray(raw.todos) ? raw.todos : [],
-          deletedCloudTodos: Array.isArray(raw.deletedCloudTodos) ? raw.deletedCloudTodos : [],
-          todoOrders: Array.isArray(raw.todoOrders) ? raw.todoOrders : [],
+          todos: normalizedTodos,
+          deletedCloudTodos: normalizedDeletedTodos,
+          todoOrders: normalizedOrders,
           notes: Array.isArray(raw.notes) ? raw.notes : [],
           deletedCloudNotes: Array.isArray(raw.deletedCloudNotes) ? raw.deletedCloudNotes : [],
           folders: Array.isArray(raw.folders) ? raw.folders : [],
@@ -257,7 +275,7 @@ export class SyncEngine {
   }
 
   private sortTodosForDisplay(items: TodoItem[]): TodoItem[] {
-    const orderIndex = new Map<number, number>()
+    const orderIndex = new Map<string, number>()
     this.data.todoOrders.forEach((syncId, idx) => orderIndex.set(syncId, idx))
 
     const unfinished = items.filter((t) => !t.done)
@@ -664,6 +682,29 @@ export class SyncEngine {
     return { snapshot: this.getSnapshot(), saved: lightSaved }
   }
 
+  async ensureNoteDetail(id: string): Promise<AppSnapshot> {
+    const target = this.data.notes.find((n) => n.id === id)
+    if (!target || !target.cloudId || target.dirty || target.rawXml) {
+      return this.getSnapshot()
+    }
+    try {
+      const detail = await this.apiClient.fetchNoteDetail(target.cloudId)
+      if (!target.dirty) {
+        target.title = detail.title
+        target.content = detail.content
+        target.rawXml = detail.rawXml
+        target.snippet = detail.snippet
+        target.hasRichMedia = detail.hasRichMedia
+        target.cloudTag = detail.tag
+        this.saveToDisk()
+        this.emitChange()
+      }
+    } catch {
+      // Keep cached snippet when offline
+    }
+    return this.getSnapshot()
+  }
+
   togglePinNote(id: string): AppSnapshot {
     const target = this.data.notes.find((n) => n.id === id)
     if (target) {
@@ -729,13 +770,13 @@ export class SyncEngine {
     return this.getSnapshot()
   }
 
-  private areTodosUnchanged(cloudItems: CloudTodoParsed[], orders: number[]): boolean {
+  private areTodosUnchanged(cloudItems: CloudTodoParsed[], orders: string[]): boolean {
     if (cloudItems.length !== this.data.todos.length) return false
     if (orders.length !== this.data.todoOrders.length) return false
     for (let i = 0; i < orders.length; i++) {
       if (orders[i] !== this.data.todoOrders[i]) return false
     }
-    const localByCloudId = new Map<number, TodoItem>()
+    const localByCloudId = new Map<string, TodoItem>()
     for (const t of this.data.todos) {
       if (t.cloudId === undefined || t.dirty) return false
       localByCloudId.set(t.cloudId, t)
@@ -826,8 +867,18 @@ export class SyncEngine {
       }
 
       let cloudTodoData = await this.apiClient.fetchTodoRecords()
-      let maxEntityId = cloudTodoData.items.reduce((m, x) => Math.max(m, x.cloudId), 0)
+      let maxEntityId = cloudTodoData.items.reduce((m, x) => {
+        const rawId = Number(x.rawEntity?.id ?? 0)
+        return Number.isFinite(rawId) && rawId > 0 && rawId < 1_000_000_000 ? Math.max(m, rawId) : m
+      }, cloudTodoData.items.length)
       let maxSortId = cloudTodoData.items.reduce((m, x) => Math.max(m, x.customSortId), 0)
+
+      const cloudById = new Map<string, CloudTodoParsed>()
+      const cloudBySyncId = new Map<string, CloudTodoParsed>()
+      for (const c of cloudTodoData.items) {
+        cloudById.set(c.cloudId, c)
+        cloudBySyncId.set(c.syncId, c)
+      }
 
       const hadSeedTodos = this.data.todos.some((t) => t.id.startsWith('seed_'))
       if (hadSeedTodos) {
@@ -838,7 +889,23 @@ export class SyncEngine {
       let pushedAnyTodo = false
       for (const localTodo of this.data.todos) {
         if (!localTodo.dirty) continue
-        if (localTodo.cloudId === undefined) {
+        const pushVersionTs = localTodo.updatedAt
+
+        let matchedCloud: CloudTodoParsed | undefined
+        if (localTodo.cloudId) {
+          matchedCloud = cloudById.get(localTodo.cloudId)
+          if (!matchedCloud) {
+            const rawSyncId =
+              localTodo.rawEntity?.syncId !== undefined
+                ? String(localTodo.rawEntity.syncId)
+                : undefined
+            matchedCloud =
+              (rawSyncId ? cloudBySyncId.get(rawSyncId) : undefined) ||
+              cloudTodoData.items.find((c) => Number(c.cloudId) === Number(localTodo.cloudId))
+          }
+        }
+
+        if (!localTodo.cloudId || !matchedCloud) {
           maxEntityId += 1
           maxSortId += 1048576
           const created = await this.apiClient.createTodoRecord({
@@ -857,17 +924,30 @@ export class SyncEngine {
           localTodo.syncId = created.syncId
           localTodo.customSortId = created.customSortId
           localTodo.rawEntity = created.rawEntity
-          localTodo.dirty = false
+          if (localTodo.updatedAt === pushVersionTs) {
+            localTodo.dirty = false
+          }
           pushedAnyTodo = true
         } else {
+          localTodo.cloudId = matchedCloud.cloudId
+          localTodo.id = `cloud_todo_${matchedCloud.cloudId}`
+          localTodo.eTag = matchedCloud.eTag
+          localTodo.syncId = matchedCloud.syncId
+          localTodo.rawEntity = {
+            ...matchedCloud.rawEntity,
+            ...(localTodo.rawEntity || {}),
+            syncId: matchedCloud.syncId
+          }
+
           const updated = await this.apiClient.updateTodoRecord(localTodo)
           if (updated) {
             localTodo.eTag = updated.eTag
             localTodo.syncId = updated.syncId
             localTodo.rawEntity = updated.rawEntity
-            localTodo.updatedAt = updated.updatedAt
           }
-          localTodo.dirty = false
+          if (localTodo.updatedAt === pushVersionTs) {
+            localTodo.dirty = false
+          }
           pushedAnyTodo = true
         }
       }
@@ -879,30 +959,49 @@ export class SyncEngine {
 
       if (pushedAnyTodo || !this.areTodosUnchanged(cloudTodoData.items, cloudTodoData.orders)) {
         this.data.todoOrders = cloudTodoData.orders
-        const existingTagByCloudId = new Map<number, string | undefined>()
+        const existingTagByCloudId = new Map<string, string | undefined>()
+        const stillDirtyByCloudId = new Map<string, TodoItem>()
+        const stillDirtyUnpushed: TodoItem[] = []
         for (const t of this.data.todos) {
           if (t.cloudId !== undefined && t.tag) {
             existingTagByCloudId.set(t.cloudId, t.tag)
           }
+          if (t.dirty) {
+            if (t.cloudId) stillDirtyByCloudId.set(t.cloudId, t)
+            else stillDirtyUnpushed.push(t)
+          }
         }
 
-        this.data.todos = cloudTodoData.items.map((c) => ({
-          id: `cloud_todo_${c.cloudId}`,
-          cloudId: c.cloudId,
-          eTag: c.eTag,
-          syncId: c.syncId,
-          customSortId: c.customSortId,
-          text: c.text,
-          subTodos: c.subTodos,
-          done: c.done,
-          remindTime: c.remindTime,
-          remindRepeatType: c.remindRepeatType,
-          rawEntity: c.rawEntity,
-          tag: existingTagByCloudId.get(c.cloudId),
-          dirty: false,
-          createdAt: c.createdAt,
-          updatedAt: c.updatedAt
-        }))
+        const mergedCloudTodos: TodoItem[] = cloudTodoData.items.map((c) => {
+          const pendingLocal = stillDirtyByCloudId.get(c.cloudId)
+          if (pendingLocal) {
+            return {
+              ...pendingLocal,
+              eTag: c.eTag,
+              syncId: c.syncId,
+              rawEntity: c.rawEntity
+            }
+          }
+          return {
+            id: `cloud_todo_${c.cloudId}`,
+            cloudId: c.cloudId,
+            eTag: c.eTag,
+            syncId: c.syncId,
+            customSortId: c.customSortId,
+            text: c.text,
+            subTodos: c.subTodos,
+            done: c.done,
+            remindTime: c.remindTime,
+            remindRepeatType: c.remindRepeatType,
+            rawEntity: c.rawEntity,
+            tag: existingTagByCloudId.get(c.cloudId),
+            dirty: false,
+            createdAt: c.createdAt,
+            updatedAt: c.updatedAt
+          }
+        })
+
+        this.data.todos = [...stillDirtyUnpushed, ...mergedCloudTodos]
         dataMutated = true
       }
 
@@ -1084,6 +1183,9 @@ export class SyncEngine {
       this.emitChange()
     } finally {
       this.syncingInFlight = false
+      if (this.auth.loggedIn && !this.auth.needsVerify && this.syncStatus.status === 'synced' && this.countPending() > 0) {
+        this.scheduleDebouncedCloudSync(300)
+      }
     }
 
     return this.getSnapshot()

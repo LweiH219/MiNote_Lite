@@ -270,7 +270,7 @@ export const App: React.FC = () => {
 
         {activeTab === 'todo' ? <TodoView /> : <NoteView />}
 
-        <NoteEditor />
+        {editingNoteId && <NoteEditor key={editingNoteId} />}
         <SettingsSheet />
       </div>
     </div>

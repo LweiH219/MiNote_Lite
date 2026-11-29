@@ -58,6 +58,7 @@ const api: MiNoteBridgeAPI & { onQuickFocus: (cb: () => void) => () => void } = 
   clearCompletedTodos: () => ipcRenderer.invoke('todo:clear-completed'),
 
   saveNote: (payload: SaveNotePayload) => ipcRenderer.invoke('note:save', payload),
+  ensureNoteDetail: (id: string) => ipcRenderer.invoke('note:ensure-detail', id),
   deleteNote: (id: string) => ipcRenderer.invoke('note:delete', id),
   togglePinNote: (id: string) => ipcRenderer.invoke('note:toggle-pin', id),
 

@@ -5,23 +5,43 @@ import { useAppStore } from '../store/useAppStore'
 export const NoteEditor: React.FC = () => {
   const snapshot = useAppStore((s) => s.snapshot)
   const editingNoteId = useAppStore((s) => s.editingNoteId)
+  const selectedFolderId = useAppStore((s) => s.selectedFolderId)
   const setEditingNoteId = useAppStore((s) => s.setEditingNoteId)
   const saveNote = useAppStore((s) => s.saveNote)
+  const ensureNoteDetail = useAppStore((s) => s.ensureNoteDetail)
   const deleteNote = useAppStore((s) => s.deleteNote)
   const openOfficialCloud = useAppStore((s) => s.openOfficialCloud)
 
-  const existing =
+  const initialExisting =
     editingNoteId && editingNoteId !== 'new'
       ? snapshot?.notes.find((n) => n.id === editingNoteId)
       : undefined
 
-  const [currentId, setCurrentId] = useState<string | undefined>(existing?.id)
-  const [title, setTitle] = useState(existing?.title || '')
-  const [content, setContent] = useState(existing?.content || '')
+  const [currentId, setCurrentId] = useState<string | undefined>(initialExisting?.id)
+  const [title, setTitle] = useState(initialExisting?.title ?? '')
+  const [content, setContent] = useState(initialExisting?.content ?? '')
   const [dirtyLocal, setDirtyLocal] = useState(false)
   const [saveHint, setSaveHint] = useState('自动同步至小米云')
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const timerRef = useRef<NodeJS.Timeout | null>(null)
+  const dirtyLocalRef = useRef(false)
+
+  const existing =
+    currentId ? snapshot?.notes.find((n) => n.id === currentId) : initialExisting
+
+  // 打开云端已有笔记时按需确保完整正文已拉取（兼容超过首屏预取数量的历史笔记）
+  useEffect(() => {
+    if (!editingNoteId || editingNoteId === 'new') return
+    void ensureNoteDetail(editingNoteId)
+  }, [editingNoteId])
+
+  // 当云端按需补齐完整正文且用户尚未手动输入时，同步刷新编辑器展示内容
+  useEffect(() => {
+    if (!existing || dirtyLocalRef.current) return
+    setCurrentId(existing.id)
+    setTitle(existing.title)
+    setContent(existing.content)
+  }, [existing?.id, existing?.title, existing?.content])
 
   useEffect(() => {
     if (!dirtyLocal) return
@@ -31,8 +51,11 @@ export const NoteEditor: React.FC = () => {
     if (timerRef.current) clearTimeout(timerRef.current)
     timerRef.current = setTimeout(async () => {
       if (!title.trim() && !content.trim()) return
-      const savedId = await saveNote({ id: currentId, title, content })
+      const folderId =
+        existing?.folderId ?? (selectedFolderId !== 'all' ? selectedFolderId : '0')
+      const savedId = await saveNote({ id: currentId, title, content, folderId })
       setCurrentId(savedId)
+      dirtyLocalRef.current = false
       setDirtyLocal(false)
       setSaveHint('已保存')
     }, 650)
@@ -40,15 +63,21 @@ export const NoteEditor: React.FC = () => {
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current)
     }
-  }, [title, content, dirtyLocal])
+  }, [title, content, dirtyLocal, currentId, existing?.folderId, selectedFolderId])
 
   if (!snapshot || !editingNoteId) return null
   const { resolvedDark } = snapshot
 
   const handleBack = async (): Promise<void> => {
     if (timerRef.current) clearTimeout(timerRef.current)
-    if (dirtyLocal && (title.trim() || content.trim()) && !(existing?.hasRichMedia && existing?.cloudId)) {
-      await saveNote({ id: currentId, title, content })
+    if (
+      dirtyLocalRef.current &&
+      (title.trim() || content.trim()) &&
+      !(existing?.hasRichMedia && existing?.cloudId)
+    ) {
+      const folderId =
+        existing?.folderId ?? (selectedFolderId !== 'all' ? selectedFolderId : '0')
+      await saveNote({ id: currentId, title, content, folderId })
     }
     setEditingNoteId(null)
   }
@@ -56,12 +85,14 @@ export const NoteEditor: React.FC = () => {
   const insertCheckboxLine = (): void => {
     const el = textareaRef.current
     if (!el) return
+    if (existing?.hasRichMedia && existing?.cloudId) return
     const start = el.selectionStart
     const prefix = content.slice(0, start)
     const suffix = content.slice(el.selectionEnd)
     const needNewline = prefix.length > 0 && !prefix.endsWith('\n') ? '\n' : ''
     const next = `${prefix}${needNewline}- [ ] ${suffix}`
     setContent(next)
+    dirtyLocalRef.current = true
     setDirtyLocal(true)
     setTimeout(() => {
       el.focus()
@@ -125,6 +156,7 @@ export const NoteEditor: React.FC = () => {
         readOnly={Boolean(existing?.hasRichMedia && existing?.cloudId)}
         onChange={(e) => {
           setTitle(e.target.value)
+          dirtyLocalRef.current = true
           setDirtyLocal(true)
         }}
         placeholder="输入标题..."
@@ -137,6 +169,7 @@ export const NoteEditor: React.FC = () => {
         readOnly={Boolean(existing?.hasRichMedia && existing?.cloudId)}
         onChange={(e) => {
           setContent(e.target.value)
+          dirtyLocalRef.current = true
           setDirtyLocal(true)
         }}
         placeholder="记下想法，支持 - [ ] 清单语法与小米手机双向同步..."

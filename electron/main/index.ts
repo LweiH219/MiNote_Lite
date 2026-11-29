@@ -96,6 +96,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle('todo:clear-completed', () => syncEngine.clearCompletedTodos())
 
   ipcMain.handle('note:save', (_e, payload: SaveNotePayload) => syncEngine.saveNote(payload))
+  ipcMain.handle('note:ensure-detail', (_e, id: string) => syncEngine.ensureNoteDetail(id))
   ipcMain.handle('note:delete', (_e, id: string) => syncEngine.deleteNote(id))
   ipcMain.handle('note:toggle-pin', (_e, id: string) => syncEngine.togglePinNote(id))
 

@@ -6,6 +6,14 @@ export interface ReleaseLogEntry {
 
 export const CHANGELOG_ENTRIES: ReleaseLogEntry[] = [
   {
+    version: '1.6.1',
+    date: '2026-11-29',
+    highlights: [
+      '修复 64 位待办 ID 与 eTag 精度截断导致增加子待办时同步离线的问题',
+      '修复点击现有云笔记无法读取正文（误识别为新建笔记）的问题，并支持历史长列表按需加载全文'
+    ]
+  },
+  {
     version: '1.6.0',
     date: '2026-11-29',
     highlights: [
