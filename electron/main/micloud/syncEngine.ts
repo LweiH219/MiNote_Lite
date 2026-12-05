@@ -321,7 +321,7 @@ export class SyncEngine {
       })
 
     const lightTodos = this.sortTodosForDisplay(this.data.todos).map(
-      ({ rawEntity: _rawEntity, ...lightTodo }) => lightTodo
+      ({ rawEntity: _rawEntity, manualSortOrder: _manualSortOrder, ...lightTodo }) => lightTodo
     )
 
     return {
@@ -433,6 +433,16 @@ export class SyncEngine {
         .filter((s) => s.content.length > 0) || undefined
 
     const hasRemind = Boolean(normalized.remindTime && normalized.remindTime > 0)
+    const hasActiveManualOrder = this.data.todos.some(
+      (t) => !t.done && t.manualSortOrder !== undefined
+    )
+    if (hasActiveManualOrder) {
+      for (const t of this.data.todos) {
+        if (!t.done && t.manualSortOrder !== undefined) {
+          t.manualSortOrder += 1
+        }
+      }
+    }
 
     this.data.todos.unshift({
       id: `local_todo_${now}_${Math.random().toString(36).slice(2, 7)}`,
@@ -443,6 +453,7 @@ export class SyncEngine {
       remindRepeatType: hasRemind ? (normalized.remindRepeatType ?? 0) : 0,
       tag: normalized.tag?.trim() || undefined,
       customSortId: maxSort + 1048576,
+      manualSortOrder: hasActiveManualOrder ? 0 : undefined,
       dirty: true,
       createdAt: now,
       updatedAt: now
@@ -513,10 +524,18 @@ export class SyncEngine {
     }
 
     const todosById = new Map(pending.map((todo) => [todo.id, todo]))
+    const nextOrders: string[] = []
     ids.forEach((id, index) => {
       const todo = todosById.get(id)
-      if (todo) todo.manualSortOrder = index
+      if (todo) {
+        todo.manualSortOrder = index
+        const syncKey = todo.syncId || todo.cloudId
+        if (syncKey) nextOrders.push(syncKey)
+      }
     })
+    if (nextOrders.length > 0) {
+      this.data.todoOrders = nextOrders
+    }
 
     this.data.todoOrderDirty = true
     this.todoOrderRevision++
@@ -1054,13 +1073,26 @@ export class SyncEngine {
         )
         if (!hasUnpushedPendingTodo) {
           const orderRevision = this.todoOrderRevision
-          const orders = this.sortTodosForDisplay(this.data.todos)
-            .filter((todo) => !todo.done)
-            .map((todo) => todo.syncId || todo.cloudId)
-            .filter((id): id is string => Boolean(id))
+          const orderedPending = this.sortTodosForDisplay(this.data.todos).filter(
+            (todo) => !todo.done
+          )
+          // 严格保留每条记录在云端原始的 syncId 类型（2024 前历史记录为 number，新记录为 17 位 string），确保与网页端/手机端 Set 比对完全一致
+          const rawOrdersPayload = orderedPending
+            .map((todo) => {
+              const rawSync = todo.rawEntity?.syncId
+              if (rawSync !== undefined && rawSync !== null && rawSync !== '') {
+                return rawSync as string | number
+              }
+              return todo.syncId || todo.cloudId
+            })
+            .filter((id): id is string | number => id !== undefined && id !== '')
 
-          await this.apiClient.updateTodoOrders(orders, cloudTodoData.sortETag)
-          this.data.todoOrders = orders
+          const savedOrders = await this.apiClient.updateTodoOrders(
+            rawOrdersPayload,
+            cloudTodoData.sortETag,
+            cloudTodoData.sortRecordETag
+          )
+          this.data.todoOrders = savedOrders
           if (this.todoOrderRevision === orderRevision) {
             this.data.todoOrderDirty = false
             this.data.todos = this.data.todos.map((todo) => ({

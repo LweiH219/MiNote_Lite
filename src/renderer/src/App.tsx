@@ -54,8 +54,32 @@ export const App: React.FC = () => {
       setIsTucked(tucked)
       setCooldownUntil(cooldownMs ? Date.now() + cooldownMs : 0)
     })
+    const onWindowBlur = (): void => {
+      setIsHovered(false)
+      useAppStore.getState().setShowOpacityPopover(false)
+      const activeEl = document.activeElement as HTMLElement | null
+      if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'SELECT')) {
+        activeEl.blur()
+      }
+      const st = useAppStore.getState()
+      if (
+        st.snapshot?.settings.mode === 'edge' &&
+        !isEdgeDraggingRef.current &&
+        !st.editingNoteId &&
+        !st.showSettings
+      ) {
+        clearCloseTimer()
+        closeTimerRef.current = setTimeout(() => {
+          if (!isEdgeDraggingRef.current && !document.hasFocus()) {
+            void window.minote.setEdgePeek(false)
+          }
+        }, 180)
+      }
+    }
+    window.addEventListener('blur', onWindowBlur)
     return () => {
       offEdge()
+      window.removeEventListener('blur', onWindowBlur)
       clearCloseTimer()
     }
   }, [isQuickWindow])
@@ -99,21 +123,38 @@ export const App: React.FC = () => {
     setIsHovered(false)
     if (settings.mode !== 'edge' || isTucked || isEdgeDraggingRef.current) return
 
+    // 若当前聚焦在空白输入框（如刚按回车提交完待办），自动释放焦点以便移出鼠标即可顺滑缩回
+    const activeEl = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null
+    if (
+      activeEl &&
+      (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA') &&
+      activeEl.type !== 'datetime-local' &&
+      !activeEl.value?.trim()
+    ) {
+      activeEl.blur()
+    }
+
     clearCloseTimer()
     closeTimerRef.current = setTimeout(() => {
       if (isEdgeDraggingRef.current) return
-      const activeTag = document.activeElement?.tagName
-      const inputFocused =
-        activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT'
-      if (inputFocused || editingNoteId || showOpacityPopover || showSettings) return
+      const curActive = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null
+      const curTag = curActive?.tagName
+      const hasDraftFocus =
+        document.hasFocus() &&
+        (curTag === 'SELECT' ||
+          (curTag === 'INPUT' && curActive?.type === 'datetime-local') ||
+          ((curTag === 'INPUT' || curTag === 'TEXTAREA') && Boolean(curActive?.value?.trim())))
+
+      if (hasDraftFocus || editingNoteId || showOpacityPopover || showSettings) return
       void window.minote.setEdgePeek(false)
-    }, 320)
+    }, 260)
   }
 
   return (
     <div
       onPointerEnter={handleRootPointerEnter}
       onPointerLeave={handleRootPointerLeave}
+      onMouseLeave={handleRootPointerLeave}
       style={surfaceStyle}
       className={`acrylic-grain relative w-full h-full flex flex-col overflow-hidden ${
         resolvedDark ? 'glass-hairline-dark' : 'glass-hairline-light'
