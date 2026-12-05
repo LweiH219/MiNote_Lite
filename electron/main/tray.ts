@@ -194,13 +194,25 @@ export class TrayManager {
       },
       { type: 'separator' },
       {
-        label: this.updateChecker.getState().hasUpdate
-          ? `发现新版本 v${this.updateChecker.getState().latestVersion} (点击下载)`
-          : '检查版本更新...',
+        label:
+          this.updateChecker.getState().status === 'downloaded'
+            ? `重启完成新版本安装 (v${this.updateChecker.getState().latestVersion})`
+            : this.updateChecker.getState().status === 'downloading'
+              ? `正在后台下载更新 (${this.updateChecker.getState().downloadPercent ?? 0}%)`
+              : this.updateChecker.getState().hasUpdate
+                ? `发现新版本 v${this.updateChecker.getState().latestVersion} (点击在线更新)`
+                : '检查版本更新...',
+        enabled: this.updateChecker.getState().status !== 'downloading',
         click: () => {
           const updateState = this.updateChecker.getState()
-          if (updateState.hasUpdate) {
-            this.onOpenExternalUrl(updateState.downloadUrl || updateState.releaseUrl)
+          if (updateState.status === 'downloaded') {
+            this.updateChecker.quitAndInstall(() => {
+              this.windowManager.setQuitting(true)
+              this.syncEngine.flushToDiskSync()
+            })
+          } else if (updateState.hasUpdate) {
+            this.windowManager.showMain()
+            void this.updateChecker.startDownload()
           } else {
             this.windowManager.showMain()
             void this.updateChecker.check({ silent: false })

@@ -52,6 +52,8 @@ interface UIStore {
   syncNow: () => Promise<void>
   openOfficialCloud: (noteId?: string) => Promise<void>
   checkForUpdates: () => Promise<UpdateInfo>
+  startUpdateDownload: () => Promise<UpdateInfo>
+  quitAndInstallUpdate: () => Promise<void>
   openExternalUrl: (url: string) => Promise<void>
 
   updateSettings: (partial: Partial<WidgetSettings>) => Promise<void>
@@ -182,6 +184,16 @@ export const useAppStore = create<UIStore>((set) => ({
       snapshot: s.snapshot ? { ...s.snapshot, update } : s.snapshot
     }))
     return update
+  },
+  startUpdateDownload: async () => {
+    const update = await window.minote.startUpdateDownload()
+    set((s) => ({
+      snapshot: s.snapshot ? { ...s.snapshot, update } : s.snapshot
+    }))
+    return update
+  },
+  quitAndInstallUpdate: async () => {
+    await window.minote.quitAndInstallUpdate()
   },
   openExternalUrl: async (url) => {
     await window.minote.openExternalUrl(url)

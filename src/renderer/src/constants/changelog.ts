@@ -6,6 +6,14 @@ export interface ReleaseLogEntry {
 
 export const CHANGELOG_ENTRIES: ReleaseLogEntry[] = [
   {
+    version: '1.8.0',
+    date: '2026-12-05',
+    highlights: [
+      '新增应用内自动下载与 Blockmap 差分块增量更新，支持下载进度显示与一键静默重启升级',
+      '优化窄窗口排版：待办卡片与顶栏工具栏支持随窗口缩放自动折叠为双排，单行容纳更多文字且杜绝折行截断'
+    ]
+  },
+  {
     version: '1.7.0',
     date: '2026-12-05',
     highlights: [

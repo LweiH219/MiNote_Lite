@@ -97,10 +97,22 @@ export interface EdgeTuckPayload {
 }
 
 export interface UpdateInfo {
-  status: 'idle' | 'checking' | 'available' | 'up-to-date' | 'error'
+  status:
+    | 'idle'
+    | 'checking'
+    | 'available'
+    | 'up-to-date'
+    | 'downloading'
+    | 'downloaded'
+    | 'error'
   currentVersion: string
   latestVersion: string | null
   hasUpdate: boolean
+  isPortable?: boolean
+  downloadPercent?: number | null
+  bytesPerSecond?: number | null
+  transferredBytes?: number | null
+  totalBytes?: number | null
   releaseUrl: string
   downloadUrl: string | null
   publishedAt: string | null
@@ -157,6 +169,8 @@ export interface MiNoteBridgeAPI {
   syncNow: () => Promise<AppSnapshot>
   openOfficialCloud: (noteId?: string) => Promise<void>
   checkForUpdates: () => Promise<UpdateInfo>
+  startUpdateDownload: () => Promise<UpdateInfo>
+  quitAndInstallUpdate: () => Promise<void>
   openExternalUrl: (url: string) => Promise<void>
 
   updateSettings: (partial: Partial<WidgetSettings>) => Promise<AppSnapshot>

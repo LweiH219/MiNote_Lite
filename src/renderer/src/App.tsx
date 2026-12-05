@@ -202,13 +202,13 @@ export const App: React.FC = () => {
         <div className="no-drag px-3.5 pb-2.5 space-y-2 shrink-0">
           <div className="flex items-center gap-1.5">
             <div
-              className={`flex-1 grid grid-cols-2 p-[3px] rounded-xl ${
+              className={`flex-1 min-w-0 grid grid-cols-2 p-[3px] rounded-xl ${
                 resolvedDark ? 'bg-black/30 border border-white/[0.05]' : 'bg-black/[0.055]'
               }`}
             >
               <button
                 onClick={() => setActiveTab('todo')}
-                className={`py-1 rounded-[9px] text-xs transition cursor-pointer ${
+                className={`py-1 px-1 rounded-[9px] text-xs whitespace-nowrap truncate transition cursor-pointer ${
                   activeTab === 'todo'
                     ? resolvedDark
                       ? 'bg-white/[0.13] text-white font-semibold shadow-sm'
@@ -220,7 +220,7 @@ export const App: React.FC = () => {
               </button>
               <button
                 onClick={() => setActiveTab('note')}
-                className={`py-1 rounded-[9px] text-xs transition cursor-pointer ${
+                className={`py-1 px-1 rounded-[9px] text-xs whitespace-nowrap truncate transition cursor-pointer ${
                   activeTab === 'note'
                     ? resolvedDark
                       ? 'bg-white/[0.13] text-white font-semibold shadow-sm'
@@ -238,7 +238,7 @@ export const App: React.FC = () => {
                 setShowSearch(!showSearch)
               }}
               title="搜索待办与笔记"
-              className={`p-1.5 rounded-xl transition cursor-pointer ${
+              className={`p-1.5 rounded-xl shrink-0 transition cursor-pointer ${
                 showSearch
                   ? 'bg-mi-orange/15 text-mi-orange'
                   : resolvedDark
@@ -258,7 +258,7 @@ export const App: React.FC = () => {
                     ? '点击完成小米云安全验证'
                     : '点击扫码连接小米账号'
               }
-              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer ${
+              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap shrink-0 transition cursor-pointer ${
                 auth.loggedIn
                   ? resolvedDark
                     ? 'bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/20'
@@ -268,12 +268,12 @@ export const App: React.FC = () => {
             >
               {auth.loggedIn ? (
                 <>
-                  <UserCheck className="w-3.5 h-3.5" />
+                  <UserCheck className="w-3.5 h-3.5 shrink-0" />
                   <span>已连</span>
                 </>
               ) : (
                 <>
-                  <UserPlus className="w-3.5 h-3.5" />
+                  <UserPlus className="w-3.5 h-3.5 shrink-0" />
                   <span>{auth.needsVerify ? '验证' : '米ID'}</span>
                 </>
               )}

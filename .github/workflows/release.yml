@@ -71,5 +71,7 @@ jobs:
           draft: false
           prerelease: false
           files: |
+            release/latest.yml
             release/MiNote-Lite-Setup-*.exe
+            release/MiNote-Lite-Setup-*.exe.blockmap
             release/MiNote-Lite-Portable-*.exe

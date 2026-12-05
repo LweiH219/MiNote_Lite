@@ -68,6 +68,13 @@ function broadcastSnapshot(): void {
 function registerIpcHandlers(): void {
   ipcMain.handle('app:get-snapshot', () => buildSnapshot())
   ipcMain.handle('app:check-update', () => updateChecker.check({ silent: false }))
+  ipcMain.handle('app:download-update', () => updateChecker.startDownload())
+  ipcMain.handle('app:install-update', () => {
+    updateChecker.quitAndInstall(() => {
+      windowManager?.setQuitting(true)
+      syncEngine?.flushToDiskSync()
+    })
+  })
   ipcMain.handle('app:open-external', (_e, url: string) => {
     openSafeHttpsUrl(url)
   })

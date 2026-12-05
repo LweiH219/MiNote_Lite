@@ -511,8 +511,8 @@ export const TodoView: React.FC = () => {
                   )}
                 </div>
 
-                {/* 卡片右上角操作按钮组 */}
-                <div className="flex items-center gap-0.5 shrink-0">
+                {/* 卡片右上角操作按钮组：窄窗口自动折叠为 2×2 双排紧凑网格以释放单行文字空间，宽窗口展开为单排 */}
+                <div className="grid grid-cols-2 min-[390px]:flex items-center gap-0.5 shrink-0 -mr-0.5">
                   {!q && pending.length > 1 && (
                     <button
                       type="button"
@@ -521,7 +521,7 @@ export const TodoView: React.FC = () => {
                       onPointerUp={(event) => void handleGripPointerEnd(event, true)}
                       onPointerCancel={(event) => void handleGripPointerEnd(event, false)}
                       title="按住上下拖动调整顺序"
-                      className={`no-drag p-1 rounded-md transition touch-none select-none ${
+                      className={`no-drag p-1 max-[389px]:p-0.5 rounded-md transition touch-none select-none ${
                         isDraggingThis
                           ? 'opacity-100 text-mi-orange bg-mi-orange/15 cursor-grabbing'
                           : 'opacity-0 group-hover:opacity-55 hover:!opacity-100 hover:text-mi-orange cursor-grab active:cursor-grabbing'
@@ -534,7 +534,7 @@ export const TodoView: React.FC = () => {
                     type="button"
                     onClick={() => openItemRemindEditor(item)}
                     title={item.remindTime ? '修改或清除提醒' : '设置提醒'}
-                    className={`p-1 rounded-md transition cursor-pointer ${
+                    className={`p-1 max-[389px]:p-0.5 rounded-md transition cursor-pointer ${
                       remindEditorId === item.id || item.remindTime
                         ? 'text-mi-orange opacity-90 hover:opacity-100 bg-mi-orange/10'
                         : 'opacity-0 group-hover:opacity-55 hover:!opacity-100 hover:text-mi-orange'
@@ -546,7 +546,7 @@ export const TodoView: React.FC = () => {
                     type="button"
                     onClick={() => toggleSubInput(item.id)}
                     title="添加子待办"
-                    className={`p-1 rounded-md transition cursor-pointer ${
+                    className={`p-1 max-[389px]:p-0.5 rounded-md transition cursor-pointer ${
                       addingSubForId === item.id
                         ? 'text-mi-orange opacity-95 bg-mi-orange/10'
                         : 'opacity-0 group-hover:opacity-55 hover:!opacity-100 hover:text-mi-orange'
@@ -558,7 +558,7 @@ export const TodoView: React.FC = () => {
                     type="button"
                     onClick={() => void deleteTodo(item.id)}
                     title="删除待办"
-                    className="opacity-0 group-hover:opacity-55 hover:!opacity-100 hover:text-red-500 p-1 rounded-md transition cursor-pointer"
+                    className="opacity-0 group-hover:opacity-55 hover:!opacity-100 hover:text-red-500 p-1 max-[389px]:p-0.5 rounded-md transition cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -723,12 +723,12 @@ export const TodoView: React.FC = () => {
                     ))}
                   </div>
 
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <input
                       type="datetime-local"
                       value={draftDateTime}
                       onChange={(e) => setDraftDateTime(e.target.value)}
-                      className={`flex-1 min-w-0 text-[11px] px-1.5 py-1 rounded-md border outline-none focus:border-mi-orange ${inputControlClass}`}
+                      className={`flex-1 min-w-[164px] text-[11px] px-1.5 py-1 rounded-md border outline-none focus:border-mi-orange ${inputControlClass}`}
                     />
                     <div className="relative flex items-center shrink-0">
                       <select
@@ -737,7 +737,7 @@ export const TodoView: React.FC = () => {
                           setDraftRepeat(Number(e.target.value) as RemindRepeatType)
                         }
                         title="重复规则"
-                        className={`text-[11px] px-1.5 py-1 rounded-md border outline-none focus:border-mi-orange cursor-pointer ${inputControlClass}`}
+                        className={`text-[11px] px-1.5 py-1 rounded-md border outline-none focus:border-mi-orange cursor-pointer whitespace-nowrap ${inputControlClass}`}
                       >
                         {REPEAT_OPTIONS.map((opt) => (
                           <option
@@ -756,33 +756,33 @@ export const TodoView: React.FC = () => {
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between pt-0.5">
+                  <div className="flex items-center justify-between gap-1.5 pt-0.5">
                     {item.remindTime ? (
                       <button
                         type="button"
                         onClick={() => void clearItemRemind(item.id)}
-                        className="text-[11px] text-red-500/85 hover:text-red-500 transition cursor-pointer"
+                        className="text-[11px] text-red-500/85 hover:text-red-500 whitespace-nowrap transition cursor-pointer"
                       >
                         清除提醒
                       </button>
                     ) : (
-                      <span className="text-[10px] opacity-45 flex items-center gap-1">
-                        <Repeat className="w-2.5 h-2.5" />
-                        到点推送桌面通知
+                      <span className="text-[10px] opacity-45 flex items-center gap-1 truncate">
+                        <Repeat className="w-2.5 h-2.5 shrink-0" />
+                        <span className="truncate">到点推送桌面通知</span>
                       </span>
                     )}
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
                         onClick={() => setRemindEditorId(null)}
-                        className="text-[11px] px-2 py-0.5 rounded-md opacity-65 hover:opacity-100 transition cursor-pointer"
+                        className="text-[11px] px-2 py-0.5 rounded-md opacity-65 hover:opacity-100 whitespace-nowrap transition cursor-pointer"
                       >
                         取消
                       </button>
                       <button
                         type="button"
                         onClick={() => void saveItemCustomRemind(item.id)}
-                        className="text-[11px] px-2.5 py-0.5 rounded-md bg-mi-orange hover:bg-mi-orangeHover text-white font-medium transition cursor-pointer"
+                        className="text-[11px] px-2.5 py-0.5 rounded-md bg-mi-orange hover:bg-mi-orangeHover text-white font-medium whitespace-nowrap transition cursor-pointer"
                       >
                         保存
                       </button>
@@ -885,17 +885,17 @@ export const TodoView: React.FC = () => {
             ))}
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <input
               type="datetime-local"
               value={newRemindDateTime}
               onChange={(e) => setNewRemindDateTime(e.target.value)}
-              className={`flex-1 min-w-0 text-[11px] px-1.5 py-1 rounded-md border outline-none focus:border-mi-orange ${inputControlClass}`}
+              className={`flex-1 min-w-[164px] text-[11px] px-1.5 py-1 rounded-md border outline-none focus:border-mi-orange ${inputControlClass}`}
             />
             <select
               value={newRemindRepeat}
               onChange={(e) => setNewRemindRepeat(Number(e.target.value) as RemindRepeatType)}
-              className={`text-[11px] px-1.5 py-1 rounded-md border outline-none focus:border-mi-orange cursor-pointer shrink-0 ${inputControlClass}`}
+              className={`text-[11px] px-1.5 py-1 rounded-md border outline-none focus:border-mi-orange cursor-pointer whitespace-nowrap shrink-0 ${inputControlClass}`}
             >
               {REPEAT_OPTIONS.map((opt) => (
                 <option
@@ -951,7 +951,7 @@ export const TodoView: React.FC = () => {
             type="text"
             value={inputText}
             onChange={(e) => setInputText(e.target.value)}
-            placeholder="新建待办，回车同步至手机..."
+            placeholder="新建待办，回车同步..."
             className="flex-1 bg-transparent text-xs outline-none min-w-0 placeholder:opacity-45"
           />
           <button
@@ -962,15 +962,15 @@ export const TodoView: React.FC = () => {
                 ? `提醒：${formatRemindBadge(newRemindTime, newRemindRepeat)}`
                 : '设置提醒时间'
             }
-            className={`ml-1 px-1.5 py-0.5 rounded flex items-center gap-1 text-[10px] transition cursor-pointer shrink-0 ${
+            className={`ml-1 px-1.5 py-0.5 rounded flex items-center gap-1 text-[10px] whitespace-nowrap transition cursor-pointer shrink-0 ${
               newRemindTime
                 ? 'bg-mi-orange/15 text-mi-orange font-medium'
                 : 'opacity-45 hover:opacity-85'
             }`}
           >
-            <Bell className="w-3 h-3" />
+            <Bell className="w-3 h-3 shrink-0" />
             {newRemindTime && (
-              <span className="max-w-[68px] truncate">
+              <span className="max-w-[60px] truncate">
                 {formatRemindBadge(newRemindTime, newRemindRepeat)}
               </span>
             )}
@@ -979,7 +979,7 @@ export const TodoView: React.FC = () => {
             type="button"
             onClick={() => setSelectedTagIdx((selectedTagIdx + 1) % QUICK_TAGS.length)}
             title="切换标签"
-            className={`ml-1 px-1.5 py-0.5 rounded text-[10px] transition cursor-pointer shrink-0 ${
+            className={`ml-1 px-1.5 py-0.5 rounded text-[10px] whitespace-nowrap transition cursor-pointer shrink-0 ${
               QUICK_TAGS[selectedTagIdx]
                 ? 'bg-mi-orange/15 text-mi-orange font-medium'
                 : 'opacity-40 hover:opacity-75'

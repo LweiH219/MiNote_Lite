@@ -51,12 +51,12 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onEdgeHeaderDragChange }) =>
     sync.status === 'syncing'
       ? '同步中'
       : auth.needsVerify
-        ? '待安全验证'
+        ? '待验证'
         : auth.loggedIn
           ? sync.status === 'offline'
             ? `离线(${sync.pendingCount})`
             : sync.status === 'error'
-              ? '点击重试'
+              ? '点此重试'
               : '已同步'
           : '未登录'
 
@@ -108,30 +108,34 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onEdgeHeaderDragChange }) =>
       onPointerCancel={handleHeaderPointerUp}
       className={`${
         isEdgeMode ? 'no-drag cursor-grab active:cursor-grabbing' : 'drag-region'
-      } relative flex items-center justify-between px-3.5 pt-3 pb-2 shrink-0`}
+      } relative flex flex-wrap items-center justify-between gap-x-1.5 gap-y-1 px-3 pt-3 pb-2 shrink-0`}
       onDoubleClick={() => void setMode('mini', 'none')}
     >
-      <div className="flex items-center gap-2 min-w-0">
+      <div className="flex items-center gap-1.5 min-w-0">
         <span className="w-2 h-2 rounded-full bg-mi-orange shrink-0" />
-        <span className="text-[13px] font-semibold tracking-tight truncate">小米云便签</span>
+        <span className="text-[13px] font-semibold tracking-tight whitespace-nowrap shrink-0">
+          小米云便签
+        </span>
         <button
           onClick={handleSyncPillClick}
           title={auth.loggedIn ? '点击立即与小米云同步' : '点击扫码登录或完成安全校验'}
-          className={`no-drag flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] transition cursor-pointer ${
+          className={`no-drag inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10.5px] leading-tight whitespace-nowrap shrink-0 transition cursor-pointer ${
             resolvedDark ? 'bg-white/[0.06] hover:bg-white/[0.12]' : 'bg-black/[0.045] hover:bg-black/[0.08]'
           }`}
         >
-          <span className={`w-1.5 h-1.5 rounded-full ${syncDotClass}`} />
-          <span className="opacity-80">{syncLabel}</span>
-          {sync.status === 'syncing' && <RefreshCw className="w-2.5 h-2.5 animate-spin opacity-75" />}
+          <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${syncDotClass}`} />
+          <span className="opacity-85 whitespace-nowrap">{syncLabel}</span>
+          {sync.status === 'syncing' && (
+            <RefreshCw className="w-2.5 h-2.5 animate-spin opacity-75 shrink-0" />
+          )}
         </button>
       </div>
 
-      <div className="no-drag flex items-center gap-0.5">
+      <div className="no-drag flex items-center gap-0.5 shrink-0 ml-auto">
         <button
           onClick={() => void updateSettings({ pinned: !settings.pinned })}
           title={settings.pinned ? '已开启窗口置顶 (点击取消)' : '开启窗口置顶 (Always on Top)'}
-          className={`p-1.5 rounded-lg transition cursor-pointer ${
+          className={`p-1 rounded-lg transition cursor-pointer ${
             settings.pinned ? 'bg-mi-orange/15 text-mi-orange' : `opacity-55 hover:opacity-100 ${btnHover}`
           }`}
         >
@@ -141,7 +145,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onEdgeHeaderDragChange }) =>
         <button
           onClick={() => setShowOpacityPopover(!showOpacityPopover)}
           title="调节亚克力透光度与外观色彩"
-          className={`p-1.5 rounded-lg transition cursor-pointer ${
+          className={`p-1 rounded-lg transition cursor-pointer ${
             showOpacityPopover ? 'bg-mi-orange/15 text-mi-orange' : `opacity-55 hover:opacity-100 ${btnHover}`
           }`}
         >
@@ -155,20 +159,20 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onEdgeHeaderDragChange }) =>
               ? `账号与插件设置（发现新版本 v${snapshot.update.latestVersion}）`
               : '账号与插件设置'
           }
-          className={`relative p-1.5 rounded-lg transition cursor-pointer ${
+          className={`relative p-1 rounded-lg transition cursor-pointer ${
             showSettings ? 'bg-mi-orange/15 text-mi-orange' : `opacity-55 hover:opacity-100 ${btnHover}`
           }`}
         >
           <Settings className="w-3.5 h-3.5" />
           {snapshot.update?.hasUpdate && (
-            <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-mi-orange ring-2 ring-current/10" />
+            <span className="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-mi-orange ring-2 ring-current/10" />
           )}
         </button>
 
         <button
           onClick={() => void setMode('mini', 'none')}
           title="折叠为迷你悬浮胶囊"
-          className={`p-1.5 rounded-lg opacity-55 hover:opacity-100 transition cursor-pointer ${btnHover}`}
+          className={`p-1 rounded-lg opacity-55 hover:opacity-100 transition cursor-pointer ${btnHover}`}
         >
           <Minus className="w-3.5 h-3.5" />
         </button>
@@ -177,7 +181,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onEdgeHeaderDragChange }) =>
           <button
             onClick={() => void setMode('widget', 'none')}
             title="取消贴边隐藏，恢复自由悬浮"
-            className="p-1.5 rounded-lg bg-mi-orange/15 text-mi-orange transition cursor-pointer"
+            className="p-1 rounded-lg bg-mi-orange/15 text-mi-orange transition cursor-pointer"
           >
             <PanelRightOpen className="w-3.5 h-3.5" />
           </button>
@@ -185,7 +189,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onEdgeHeaderDragChange }) =>
           <button
             onClick={() => void setMode('edge', 'right')}
             title="吸附至屏幕外边缘自动隐藏"
-            className={`p-1.5 rounded-lg opacity-55 hover:opacity-100 transition cursor-pointer ${btnHover}`}
+            className={`p-1 rounded-lg opacity-55 hover:opacity-100 transition cursor-pointer ${btnHover}`}
           >
             <PanelRightClose className="w-3.5 h-3.5" />
           </button>
@@ -194,7 +198,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onEdgeHeaderDragChange }) =>
         <button
           onClick={() => void window.minote.hideMainWindow()}
           title={`隐藏至系统托盘 (${settings.shortcutToggleWidget} 呼出)`}
-          className={`p-1.5 rounded-lg opacity-55 hover:opacity-100 hover:text-red-500 transition cursor-pointer ${btnHover}`}
+          className={`p-1 rounded-lg opacity-55 hover:opacity-100 hover:text-red-500 transition cursor-pointer ${btnHover}`}
         >
           <X className="w-3.5 h-3.5" />
         </button>
