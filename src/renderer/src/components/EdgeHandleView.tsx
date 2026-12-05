@@ -72,17 +72,17 @@ export const EdgeHandleView: React.FC<EdgeHandleViewProps> = ({
 
   const stripPositionClass =
     dockSide === 'left'
-      ? 'right-0 top-0 bottom-0 w-[12px] flex-col'
+      ? 'right-0 top-0 bottom-0 w-[7px] flex-col'
       : dockSide === 'top'
-        ? 'left-0 right-0 bottom-0 h-[12px] flex-row'
-        : 'left-0 top-0 bottom-0 w-[12px] flex-col'
+        ? 'left-0 right-0 bottom-0 h-[7px] flex-row'
+        : 'left-0 top-0 bottom-0 w-[7px] flex-col'
 
   const pillClass =
     dockSide === 'left'
-      ? 'w-[5px] h-24 rounded-l-full'
+      ? 'w-[4px] h-12 rounded-l-full'
       : dockSide === 'top'
-        ? 'h-[5px] w-24 rounded-t-full'
-        : 'w-[5px] h-24 rounded-r-full'
+        ? 'h-[4px] w-14 rounded-t-full'
+        : 'w-[4px] h-12 rounded-r-full'
 
   return (
     <div
@@ -96,11 +96,11 @@ export const EdgeHandleView: React.FC<EdgeHandleViewProps> = ({
       className={`no-drag absolute z-50 flex items-center justify-center cursor-grab active:cursor-grabbing ${stripPositionClass}`}
     >
       <div
-        className={`bg-mi-orange shadow-[0_0_8px_rgba(255,105,0,0.5)] flex items-center justify-center ${pillClass}`}
+        className={`bg-mi-orange/95 shadow-[0_0_6px_rgba(255,105,0,0.45)] flex items-center justify-center ${pillClass}`}
       >
         <span
           className={`rounded-full bg-white/90 ${
-            dockSide === 'top' ? 'w-8 h-[2px]' : 'w-[2px] h-8'
+            dockSide === 'top' ? 'w-5 h-[1.5px]' : 'w-[1.5px] h-5'
           }`}
         />
       </div>

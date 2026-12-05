@@ -6,6 +6,14 @@ export interface ReleaseLogEntry {
 
 export const CHANGELOG_ENTRIES: ReleaseLogEntry[] = [
   {
+    version: '1.7.0',
+    date: '2026-12-05',
+    highlights: [
+      '新增未完成待办自由拖拽排序功能，支持实时顺位预览、长列表边缘自动滚屏及小米云同步',
+      '优化桌面挂件体验：精简贴边胶囊尺寸防遮挡、修复展开态偶发不自动收回、强化置顶层级并杜绝任务栏图标闪现'
+    ]
+  },
+  {
     version: '1.6.1',
     date: '2026-11-29',
     highlights: [

@@ -76,6 +76,7 @@ function registerIpcHandlers(): void {
     syncEngine.addTodo(payload, tag)
   )
   ipcMain.handle('todo:toggle', (_e, id: string) => syncEngine.toggleTodo(id))
+  ipcMain.handle('todo:reorder', (_e, ids: string[]) => syncEngine.reorderTodos(ids))
   ipcMain.handle('todo:update', (_e, id: string, text: string) => syncEngine.updateTodo(id, text))
   ipcMain.handle('todo:set-reminder', (_e, id: string, reminder: TodoReminderInput) =>
     syncEngine.setTodoReminder(id, reminder)

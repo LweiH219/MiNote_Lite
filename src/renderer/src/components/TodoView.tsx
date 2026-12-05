@@ -1,9 +1,10 @@
-import React, { useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
   Bell,
   Check,
   ChevronDown,
   ChevronRight,
+  GripVertical,
   ListChecks,
   ListPlus,
   Plus,
@@ -107,6 +108,7 @@ export const TodoView: React.FC = () => {
   const searchQuery = useAppStore((s) => s.searchQuery)
   const addTodo = useAppStore((s) => s.addTodo)
   const toggleTodo = useAppStore((s) => s.toggleTodo)
+  const reorderTodos = useAppStore((s) => s.reorderTodos)
   const updateTodo = useAppStore((s) => s.updateTodo)
   const setTodoReminder = useAppStore((s) => s.setTodoReminder)
   const addSubTodo = useAppStore((s) => s.addSubTodo)
@@ -119,6 +121,17 @@ export const TodoView: React.FC = () => {
   const [inputText, setInputText] = useState('')
   const [selectedTagIdx, setSelectedTagIdx] = useState(0)
   const [showCompleted, setShowCompleted] = useState(true)
+  const [draggingId, setDraggingId] = useState<string | null>(null)
+  const [previewOrderIds, setPreviewOrderIds] = useState<string[] | null>(null)
+  const listScrollRef = useRef<HTMLDivElement | null>(null)
+  const dragSessionRef = useRef<{
+    pointerId: number
+    activeId: string
+    initialIds: string[]
+    currentIds: string[]
+    lastClientY: number
+    autoScrollRaf: number | null
+  } | null>(null)
 
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editingText, setEditingText] = useState('')
@@ -231,6 +244,158 @@ export const TodoView: React.FC = () => {
     setEditingId(null)
   }
 
+  const stopAutoScroll = (): void => {
+    const session = dragSessionRef.current
+    if (session?.autoScrollRaf !== null && session?.autoScrollRaf !== undefined) {
+      cancelAnimationFrame(session.autoScrollRaf)
+      session.autoScrollRaf = null
+    }
+  }
+
+  useEffect(() => {
+    return () => stopAutoScroll()
+  }, [])
+
+  useEffect(() => {
+    if (!draggingId) return
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        stopAutoScroll()
+        dragSessionRef.current = null
+        setDraggingId(null)
+        setPreviewOrderIds(null)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [draggingId])
+
+  const updateDragPosition = (clientY: number): void => {
+    const session = dragSessionRef.current
+    const container = listScrollRef.current
+    if (!session || !container) return
+
+    const cardNodes = container.querySelectorAll<HTMLElement>('[data-todo-id]')
+    const otherIds: string[] = []
+    let insertIdx = 0
+
+    cardNodes.forEach((node) => {
+      const id = node.dataset.todoId
+      if (!id || id === session.activeId) return
+      const rect = node.getBoundingClientRect()
+      if (rect.top + rect.height / 2 < clientY) {
+        insertIdx = otherIds.length + 1
+      }
+      otherIds.push(id)
+    })
+
+    const nextIds = [
+      ...otherIds.slice(0, insertIdx),
+      session.activeId,
+      ...otherIds.slice(insertIdx)
+    ]
+
+    if (
+      nextIds.length === session.currentIds.length &&
+      nextIds.some((id, idx) => id !== session.currentIds[idx])
+    ) {
+      session.currentIds = nextIds
+      setPreviewOrderIds(nextIds)
+    }
+  }
+
+  const runAutoScrollLoop = (): void => {
+    const session = dragSessionRef.current
+    const container = listScrollRef.current
+    if (!session || !container) return
+
+    const rect = container.getBoundingClientRect()
+    const edgeZone = 38
+    let delta = 0
+
+    if (session.lastClientY < rect.top + edgeZone && container.scrollTop > 0) {
+      const ratio = Math.min(1, (rect.top + edgeZone - session.lastClientY) / edgeZone)
+      delta = -Math.ceil(2 + ratio * 7)
+    } else if (
+      session.lastClientY > rect.bottom - edgeZone &&
+      container.scrollTop < container.scrollHeight - container.clientHeight
+    ) {
+      const ratio = Math.min(1, (session.lastClientY - (rect.bottom - edgeZone)) / edgeZone)
+      delta = Math.ceil(2 + ratio * 7)
+    }
+
+    if (delta !== 0) {
+      container.scrollTop += delta
+      updateDragPosition(session.lastClientY)
+      session.autoScrollRaf = requestAnimationFrame(runAutoScrollLoop)
+    } else {
+      session.autoScrollRaf = null
+    }
+  }
+
+  const handleGripPointerDown = (
+    event: React.PointerEvent<HTMLButtonElement>,
+    todoId: string
+  ): void => {
+    if (event.button !== 0 || q || pending.length <= 1) return
+    event.preventDefault()
+    event.stopPropagation()
+
+    setRemindEditorId(null)
+    setAddingSubForId(null)
+    setEditingId(null)
+
+    event.currentTarget.setPointerCapture(event.pointerId)
+    const initialIds = pending.map((t) => t.id)
+    dragSessionRef.current = {
+      pointerId: event.pointerId,
+      activeId: todoId,
+      initialIds,
+      currentIds: initialIds,
+      lastClientY: event.clientY,
+      autoScrollRaf: null
+    }
+    setDraggingId(todoId)
+    setPreviewOrderIds(initialIds)
+  }
+
+  const handleGripPointerMove = (event: React.PointerEvent<HTMLButtonElement>): void => {
+    const session = dragSessionRef.current
+    if (!session || session.pointerId !== event.pointerId) return
+    session.lastClientY = event.clientY
+    updateDragPosition(event.clientY)
+    if (session.autoScrollRaf === null) {
+      session.autoScrollRaf = requestAnimationFrame(runAutoScrollLoop)
+    }
+  }
+
+  const handleGripPointerEnd = async (
+    event: React.PointerEvent<HTMLButtonElement>,
+    commit: boolean
+  ): Promise<void> => {
+    const session = dragSessionRef.current
+    if (!session || session.pointerId !== event.pointerId) return
+
+    stopAutoScroll()
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    }
+
+    const { initialIds, currentIds } = session
+    dragSessionRef.current = null
+    setDraggingId(null)
+
+    const changed =
+      commit &&
+      currentIds.length === initialIds.length &&
+      currentIds.some((id, idx) => id !== initialIds[idx])
+
+    if (changed) {
+      await reorderTodos(currentIds)
+    }
+    setPreviewOrderIds(null)
+  }
+
   const toggleNewRemindPopover = (): void => {
     if (!showNewRemindPanel) {
       const baseTs = newRemindTime ?? buildDefaultRemindTime()
@@ -270,27 +435,48 @@ export const TodoView: React.FC = () => {
 
   const presets = getReminderPresets()
   const nowTs = Date.now()
+  const pendingById = new Map(pending.map((t) => [t.id, t]))
+  const displayedPending =
+    previewOrderIds && !q
+      ? [
+          ...previewOrderIds.map((id) => pendingById.get(id)).filter((t): t is TodoItem => Boolean(t)),
+          ...pending.filter((t) => !previewOrderIds.includes(t.id))
+        ]
+      : pending
 
   return (
     <div className="flex-1 flex flex-col min-h-0 px-3.5 pb-3.5">
-      <div className="flex-1 overflow-y-auto hyper-scroll space-y-1.5 pr-0.5">
-        {pending.length === 0 && completed.length === 0 ? (
+      <div
+        ref={listScrollRef}
+        className={`flex-1 overflow-y-auto hyper-scroll space-y-1.5 pr-0.5 ${
+          draggingId ? 'select-none' : ''
+        }`}
+      >
+        {displayedPending.length === 0 && completed.length === 0 ? (
           <div className="h-36 flex flex-col items-center justify-center text-center opacity-50 text-xs space-y-1">
             <span>暂无待办事项</span>
             <span>下方输入回车将直接同步至手机「小米待办」</span>
           </div>
         ) : null}
 
-        {pending.map((item) => {
+        {displayedPending.map((item) => {
           const subs = item.subTodos ?? []
           const doneSubCount = subs.filter((s) => s.isFinish).length
           const isOverdue = Boolean(item.remindTime && item.remindTime < nowTs)
           const hasMetaRow = Boolean(item.remindTime || item.tag || subs.length > 0)
+          const isDraggingThis = draggingId === item.id
 
           return (
             <div
               key={item.id}
-              className={`group px-3 py-2.5 rounded-xl border transition ${cardSurface}`}
+              data-todo-id={item.id}
+              className={`group px-3 py-2.5 rounded-xl border transition-all duration-150 ${cardSurface} ${
+                isDraggingThis
+                  ? resolvedDark
+                    ? 'ring-1 ring-mi-orange/65 bg-[#252833]/95 shadow-lg scale-[1.01] z-10 relative'
+                    : 'ring-1 ring-mi-orange/65 bg-white/95 shadow-lg scale-[1.01] z-10 relative'
+                  : ''
+              }`}
             >
               <div className="flex items-start justify-between gap-1.5">
                 <div className="flex items-start gap-2.5 min-w-0 flex-1">
@@ -327,6 +513,23 @@ export const TodoView: React.FC = () => {
 
                 {/* 卡片右上角操作按钮组 */}
                 <div className="flex items-center gap-0.5 shrink-0">
+                  {!q && pending.length > 1 && (
+                    <button
+                      type="button"
+                      onPointerDown={(event) => handleGripPointerDown(event, item.id)}
+                      onPointerMove={handleGripPointerMove}
+                      onPointerUp={(event) => void handleGripPointerEnd(event, true)}
+                      onPointerCancel={(event) => void handleGripPointerEnd(event, false)}
+                      title="按住上下拖动调整顺序"
+                      className={`no-drag p-1 rounded-md transition touch-none select-none ${
+                        isDraggingThis
+                          ? 'opacity-100 text-mi-orange bg-mi-orange/15 cursor-grabbing'
+                          : 'opacity-0 group-hover:opacity-55 hover:!opacity-100 hover:text-mi-orange cursor-grab active:cursor-grabbing'
+                      }`}
+                    >
+                      <GripVertical className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => openItemRemindEditor(item)}

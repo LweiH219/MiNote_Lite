@@ -111,7 +111,10 @@ export class QuickCaptureManager {
     this.ensureWindow(() => {
       if (!this.quickWin || this.quickWin.isDestroyed()) return
       this.quickWin.setBounds({ x, y, width, height })
+      this.quickWin.setSkipTaskbar(true)
+      this.quickWin.setAlwaysOnTop(true, 'screen-saver')
       this.quickWin.show()
+      this.quickWin.setSkipTaskbar(true)
       this.quickWin.focus()
       this.quickWin.webContents.send('quick:focus')
     })

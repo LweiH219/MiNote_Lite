@@ -350,7 +350,12 @@ export class MiCloudApiClient {
     }
   }
 
-  async fetchTodoRecords(): Promise<{ items: CloudTodoParsed[]; orders: string[] }> {
+  async fetchTodoRecords(): Promise<{
+    items: CloudTodoParsed[]
+    orders: string[]
+    sortETag: string | number
+    sortRecordETag: string | number
+  }> {
     const allRawRecords: any[] = []
     let syncToken: any = undefined
     let hasMore = true
@@ -395,12 +400,26 @@ export class MiCloudApiClient {
 
     // 拉取排序记录 (id = 0)
     let orders: string[] = []
+    let sortETag: string | number = 0
+    let sortRecordETag: string | number = 0
     try {
       const sortResp = await this.requestJson<any>(`/todo/v1/user/records/0?ts=${Date.now()}`)
       const sortPayload = sortResp?.data !== undefined ? sortResp.data : sortResp
-      const rawOrders = sortPayload?.record?.contentJson?.sort?.orders
+      const rawRecordZero = sortPayload?.record
+      const sortRecord = rawRecordZero?.contentJson?.sort ?? rawRecordZero?.contentJson
+      const rawOrders = sortRecord?.orders
       if (Array.isArray(rawOrders)) {
         orders = rawOrders.map((x: any) => String(x ?? '').trim()).filter(Boolean)
+      }
+      if (sortRecord?.eTag !== undefined && sortRecord?.eTag !== null && sortRecord?.eTag !== '') {
+        sortETag = sortRecord.eTag
+      }
+      if (
+        rawRecordZero?.eTag !== undefined &&
+        rawRecordZero?.eTag !== null &&
+        rawRecordZero?.eTag !== ''
+      ) {
+        sortRecordETag = rawRecordZero.eTag
       }
     } catch {
       // 部分新账号尚未生成 sort=0 记录，忽略即可
@@ -412,7 +431,58 @@ export class MiCloudApiClient {
       if (parsed) parsedItems.push(parsed)
     }
 
-    return { items: parsedItems, orders }
+    return { items: parsedItems, orders, sortETag, sortRecordETag }
+  }
+
+  async updateTodoOrders(
+    orders: Array<string | number>,
+    sortETag: string | number,
+    previousRecordETag: string | number = 0
+  ): Promise<string[]> {
+    const sendSortUpdate = async (
+      innerETag: string | number,
+      prevOuterETag: string | number
+    ): Promise<any> => {
+      const record = {
+        type: 'sort',
+        id: 0,
+        eTag: prevOuterETag,
+        contentJson: {
+          eTag: innerETag,
+          orders
+        }
+      }
+
+      return this.requestJson<any>('/todo/v1/user/records/0/update', {
+        method: 'POST',
+        form: {
+          previousETag: String(prevOuterETag),
+          record: JSON.stringify(record)
+        }
+      })
+    }
+
+    let resp = await sendSortUpdate(sortETag ?? 0, 0)
+    let respPayload = resp?.data !== undefined ? resp.data : resp || {}
+
+    if (respPayload?.conflictType === 'eTag' && respPayload?.conflictRecord) {
+      const conflictRec = respPayload.conflictRecord
+      const retryOuterETag = conflictRec.eTag ?? previousRecordETag ?? 0
+      const retryInnerETag =
+        conflictRec.contentJson?.sort?.eTag ??
+        conflictRec.contentJson?.eTag ??
+        conflictRec.eTag ??
+        sortETag ??
+        0
+      resp = await sendSortUpdate(retryInnerETag, retryOuterETag)
+      respPayload = resp?.data !== undefined ? resp.data : resp || {}
+    }
+
+    const savedOrders = respPayload?.record?.contentJson?.sort?.orders
+    if (Array.isArray(savedOrders)) {
+      return savedOrders.map((x: any) => String(x ?? '').trim()).filter(Boolean)
+    }
+    return orders.map((x) => String(x))
   }
 
   async createTodoRecord(params: {

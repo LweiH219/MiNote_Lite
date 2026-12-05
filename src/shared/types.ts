@@ -27,6 +27,7 @@ export interface TodoItem {
   eTag?: string
   syncId?: string
   customSortId?: number
+  manualSortOrder?: number
   text: string
   subTodos?: SubTodoItem[]
   done: boolean
@@ -136,6 +137,7 @@ export interface MiNoteBridgeAPI {
 
   addTodo: (payload: string | AddTodoPayload, tag?: string) => Promise<AppSnapshot>
   toggleTodo: (id: string) => Promise<AppSnapshot>
+  reorderTodos: (ids: string[]) => Promise<AppSnapshot>
   updateTodo: (id: string, text: string) => Promise<AppSnapshot>
   setTodoReminder: (id: string, reminder: TodoReminderInput) => Promise<AppSnapshot>
   addSubTodo: (todoId: string, content: string) => Promise<AppSnapshot>
