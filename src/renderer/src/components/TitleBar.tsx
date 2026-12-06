@@ -108,7 +108,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onEdgeHeaderDragChange }) =>
       onPointerCancel={handleHeaderPointerUp}
       className={`${
         isEdgeMode ? 'no-drag cursor-grab active:cursor-grabbing' : 'drag-region'
-      } relative flex flex-wrap items-center justify-between gap-x-1.5 gap-y-1 px-3 pt-3 pb-2 shrink-0`}
+      } relative flex items-center justify-between gap-1.5 px-3 pt-3 pb-2 shrink-0`}
       onDoubleClick={() => void setMode('mini', 'none')}
     >
       <div className="flex items-center gap-1.5 min-w-0">
@@ -131,7 +131,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onEdgeHeaderDragChange }) =>
         </button>
       </div>
 
-      <div className="no-drag flex items-center gap-0.5 shrink-0 ml-auto">
+      <div className="no-drag grid grid-cols-3 min-[336px]:flex items-center justify-items-center gap-0.5 shrink-0">
         <button
           onClick={() => void updateSettings({ pinned: !settings.pinned })}
           title={settings.pinned ? '已开启窗口置顶 (点击取消)' : '开启窗口置顶 (Always on Top)'}

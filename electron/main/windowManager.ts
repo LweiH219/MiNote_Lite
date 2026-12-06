@@ -33,6 +33,7 @@ const PEEK_STRIP_PX = 7
 const EDGE_CAPSULE_HEIGHT = 76
 const EDGE_TOP_CAPSULE_WIDTH = 140
 const GLIDE_DURATION_MS = 150
+const WM_ENTERSIZEMOVE = 0x0231
 const WM_EXITSIZEMOVE = 0x0232
 
 export function isWin11AcrylicSupported(): boolean {
@@ -49,6 +50,7 @@ export class WindowManager {
   private isQuitting = false
 
   private isTucked = false
+  private isNativeSizeMove = false
   private minOpenUntil = 0
   private glideTimer: NodeJS.Timeout | null = null
   private retuckRetryTimer: NodeJS.Timeout | null = null
@@ -302,7 +304,12 @@ export class WindowManager {
     this.enforceWindowTraits()
 
     if (process.platform === 'win32') {
+      this.mainWin.hookWindowMessage(WM_ENTERSIZEMOVE, () => {
+        this.isNativeSizeMove = true
+        this.clearRetuckRetry()
+      })
       this.mainWin.hookWindowMessage(WM_EXITSIZEMOVE, () => {
+        this.isNativeSizeMove = false
         if (!this.isProgrammaticMove) {
           this.handleFreeWidgetDragEnd()
         }
@@ -340,10 +347,10 @@ export class WindowManager {
     this.mainWin.on('resized', () => {
       if (!this.mainWin || this.isProgrammaticMove) return
       const curSettings = this.syncEngine.getSettings()
-      if (curSettings.mode === 'widget') {
+      if (curSettings.mode === 'widget' || (curSettings.mode === 'edge' && !this.isTucked)) {
         const b = this.mainWin.getBounds()
-        this.widgetBounds.width = b.width
-        this.widgetBounds.height = b.height
+        this.widgetBounds.width = Math.max(MIN_WIDGET_WIDTH, b.width)
+        this.widgetBounds.height = Math.max(MIN_WIDGET_HEIGHT, b.height)
         this.saveBounds()
       }
     })
@@ -383,6 +390,48 @@ export class WindowManager {
   private handleFreeWidgetDragEnd(): void {
     if (!this.mainWin || this.mainWin.isDestroyed()) return
     const curSettings = this.syncEngine.getSettings()
+
+    if (curSettings.mode === 'edge' && !this.isTucked) {
+      const b = this.mainWin.getBounds()
+      const display = this.getDockDisplay()
+      const wa = display.workArea
+      const w = Math.max(MIN_WIDGET_WIDTH, b.width)
+      const h = Math.max(MIN_WIDGET_HEIGHT, b.height)
+      let alignedX = b.x
+      let alignedY = b.y
+
+      if (curSettings.dockSide === 'right') {
+        alignedX = wa.x + wa.width - w
+        alignedY = Math.max(wa.y + 12, Math.min(b.y, wa.y + wa.height - h - 12))
+        this.widgetBounds.y = alignedY
+        this.widgetBounds.edgeY = alignedY + Math.round((h - EDGE_CAPSULE_HEIGHT) / 2)
+      } else if (curSettings.dockSide === 'left') {
+        alignedX = wa.x
+        alignedY = Math.max(wa.y + 12, Math.min(b.y, wa.y + wa.height - h - 12))
+        this.widgetBounds.y = alignedY
+        this.widgetBounds.edgeY = alignedY + Math.round((h - EDGE_CAPSULE_HEIGHT) / 2)
+      } else if (curSettings.dockSide === 'top') {
+        alignedX = Math.max(wa.x + 12, Math.min(b.x, wa.x + wa.width - w - 12))
+        alignedY = wa.y
+        this.widgetBounds.x = alignedX
+        this.widgetBounds.edgeX = alignedX + Math.round((w - EDGE_TOP_CAPSULE_WIDTH) / 2)
+      }
+
+      this.widgetBounds.width = w
+      this.widgetBounds.height = h
+      this.saveBounds()
+
+      if (alignedX !== b.x || alignedY !== b.y || w !== b.width || h !== b.height) {
+        this.isProgrammaticMove = true
+        this.mainWin.setBounds({ x: Math.round(alignedX), y: Math.round(alignedY), width: w, height: h })
+        setTimeout(() => {
+          this.isProgrammaticMove = false
+        }, 50)
+      }
+      this.enforceWindowTraits()
+      return
+    }
+
     if (curSettings.mode !== 'widget') return
 
     const b = this.mainWin.getBounds()
@@ -551,6 +600,25 @@ export class WindowManager {
     }
   }
 
+  private isCursorOnResizeBorderHalo(): boolean {
+    if (!this.mainWin || this.mainWin.isDestroyed()) return false
+    try {
+      const pt = screen.getCursorScreenPoint()
+      if (!Number.isFinite(pt.x) || !Number.isFinite(pt.y)) return false
+      if (Math.abs(pt.x) > 100_000 || Math.abs(pt.y) > 100_000) return false
+      const b = this.mainWin.getBounds()
+      const halo = 8
+      return (
+        pt.x >= b.x - halo &&
+        pt.x <= b.x + b.width + halo &&
+        pt.y >= b.y - halo &&
+        pt.y <= b.y + b.height + halo
+      )
+    } catch {
+      return false
+    }
+  }
+
   setEdgePeek(open: boolean): void {
     const settings = this.syncEngine.getSettings()
     if (settings.mode !== 'edge' || this.pointerDrag) return
@@ -564,6 +632,16 @@ export class WindowManager {
 
     if (this.isTucked) {
       this.clearRetuckRetry()
+      return
+    }
+
+    // 若用户正在拖拽窗口边框缩放或指针正悬停在窗口缩放边缘上，暂缓收回
+    if (this.isNativeSizeMove || this.isCursorOnResizeBorderHalo()) {
+      this.clearRetuckRetry()
+      this.retuckRetryTimer = setTimeout(() => {
+        this.retuckRetryTimer = null
+        this.setEdgePeek(false)
+      }, 240)
       return
     }
 
@@ -718,12 +796,11 @@ export class WindowManager {
     const { capsule, openPanel, slideHiddenPanel } = this.computeEdgeGeometries(display, dockSide)
 
     if (!tucked) {
-      // 先在屏幕外边缘恢复完整面板尺寸（确保鼠标指针始终位于新矩形内部），再平滑滑入屏幕
+      // 展开态开启原生窗口缩放边框（允许在贴边展开时自由调节宽高），滑入屏幕后保持对齐
       this.isProgrammaticMove = true
       this.mainWin.setResizable(true)
       this.mainWin.setMinimumSize(MIN_WIDGET_WIDTH, MIN_WIDGET_HEIGHT)
       this.mainWin.setBounds(animate ? slideHiddenPanel : openPanel)
-      this.mainWin.setResizable(false)
       this.enforceWindowTraits()
 
       this.sendEdgeTuckState(false, cooldownMs)
@@ -737,7 +814,9 @@ export class WindowManager {
       return
     }
 
-    // 收回至屏幕边缘：先平滑滑出屏幕，动画结束瞬间在屏外收敛为 76px 短胶囊，彻底避免遮挡屏幕边缘
+    // 收回至屏幕边缘：先锁定缩放边框并平滑滑出屏幕，动画结束瞬间在屏外收敛为 76px 短胶囊
+    this.mainWin.setResizable(false)
+    this.enforceWindowTraits()
     this.sendEdgeTuckState(true, cooldownMs)
     if (animate) {
       this.glideMainTo(slideHiddenPanel.x, slideHiddenPanel.y, GLIDE_DURATION_MS, () => {

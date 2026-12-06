@@ -6,6 +6,14 @@ export interface ReleaseLogEntry {
 
 export const CHANGELOG_ENTRIES: ReleaseLogEntry[] = [
   {
+    version: '1.8.1',
+    date: '2026-12-06',
+    highlights: [
+      '优化窄窗口顶栏排版：右侧工具栏改为 3×2 双排网格折叠，消除软件名称上下错位，并补全「已登录」状态文案',
+      '支持贴边展开状态下直接拖拽窗口边框调整大小并自动记忆尺寸'
+    ]
+  },
+  {
     version: '1.8.0',
     date: '2026-12-05',
     highlights: [

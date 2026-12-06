@@ -253,12 +253,12 @@ export const App: React.FC = () => {
               onClick={() => (auth.loggedIn ? setShowSettings(true) : void openLogin())}
               title={
                 auth.loggedIn
-                  ? `小米账号已连接 (${auth.userId})`
+                  ? `小米账号已登录 (${auth.userId})`
                   : auth.needsVerify
                     ? '点击完成小米云安全验证'
                     : '点击扫码连接小米账号'
               }
-              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap shrink-0 transition cursor-pointer ${
+              className={`flex items-center gap-1 px-2 py-1.5 rounded-xl text-[11px] font-medium whitespace-nowrap shrink-0 transition cursor-pointer ${
                 auth.loggedIn
                   ? resolvedDark
                     ? 'bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/20'
@@ -269,12 +269,12 @@ export const App: React.FC = () => {
               {auth.loggedIn ? (
                 <>
                   <UserCheck className="w-3.5 h-3.5 shrink-0" />
-                  <span>已连</span>
+                  <span>已登录</span>
                 </>
               ) : (
                 <>
                   <UserPlus className="w-3.5 h-3.5 shrink-0" />
-                  <span>{auth.needsVerify ? '验证' : '米ID'}</span>
+                  <span>{auth.needsVerify ? '去验证' : '未登录'}</span>
                 </>
               )}
             </button>
